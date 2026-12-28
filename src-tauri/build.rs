@@ -6,6 +6,8 @@ fn main() {
         "add_folder",
         "remove_folder",
         "search_files",
+        "model_status",
+        "choose_model",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to run the Tauri build script");

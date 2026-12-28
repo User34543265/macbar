@@ -27,16 +27,32 @@ résumé project, so keep the code and docs clear and tidy.
 
 ### CPU, GPU or NPU
 
-Checked against the llama.cpp docs in December 2026. Not yet tested on this
-machine.
+Checked against the llama.cpp docs in December 2026. The GPU and NPU have not been
+tested on this machine.
 
 | Option | Status | Decision |
 | --- | --- | --- |
-| CPU | Ready-made `win-cpu-arm64` download | Start here |
+| CPU | Works: 2 to 4 seconds per request with 6 threads | In use |
 | Adreno GPU (OpenCL) | Supported; ready-made `win-opencl-adreno-arm64` download | Try next, and measure against CPU |
 | Hexagon NPU | Needs a custom build, Windows test-signing mode, and possibly Secure Boot off | Do not use for now: it weakens Windows security |
 
 The app must always work on CPU alone.
+
+### Local files the app needs
+
+Both folders are ignored by Git:
+
+- `llama.cpp/b13368/`: the unpacked `llama-b13368-bin-win-cpu-arm64.zip` from the
+  llama.cpp releases page (the build behind v1.2.0).
+- `models/`: the `.gguf` model file. Choose it in the app under "AI model".
+
+Check SHA-256 checksums after downloading either one.
+
+### Tests
+
+- Quick tests: `npm test`
+- Real model: set `MACBAR_TEST_MODEL` to a `.gguf` file, then run
+  `npm test -- -- --ignored`
 
 ## Safety rules
 

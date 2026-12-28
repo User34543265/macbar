@@ -1,8 +1,8 @@
 //! The list of folders the user has allowed macbar to search.
 
+use crate::storage;
 use serde::Serialize;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -29,12 +29,7 @@ impl FolderStore {
     /// Loads the saved list. If it can't be read, the list starts empty, so a
     /// damaged file can never widen what gets searched.
     pub fn load(settings_file: PathBuf) -> Self {
-        let loaded = match fs::read(&settings_file) {
-            Ok(bytes) => serde_json::from_slice::<Vec<PathBuf>>(&bytes).map_err(|e| e.to_string()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(e.to_string()),
-        };
-        let (folders, warning) = match loaded {
+        let (folders, warning) = match storage::read_json(&settings_file) {
             Ok(folders) => (folders, None),
             Err(e) => (
                 Vec::new(),
@@ -115,18 +110,9 @@ impl FolderStore {
         self.folders.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Writes a temporary file first, so a crash can't leave a half-written list.
     fn save(&self, folders: &[PathBuf]) -> Result<(), String> {
-        let write = || -> std::io::Result<()> {
-            let json = serde_json::to_vec_pretty(folders)?;
-            if let Some(parent) = self.settings_file.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let temporary = self.settings_file.with_extension("json.tmp");
-            fs::write(&temporary, json)?;
-            fs::rename(&temporary, &self.settings_file)
-        };
-        write().map_err(|e| format!("Your folder list couldn't be saved: {e}"))
+        storage::write_json(&self.settings_file, folders)
+            .map_err(|e| format!("Your folder list couldn't be saved: {e}"))
     }
 }
 

@@ -1,9 +1,13 @@
 mod folders;
+mod model;
 mod search;
+mod storage;
 
 use folders::{AddOutcome, FolderStore, FolderView};
+use model::{ModelManager, ModelView};
 use search::{Filters, Limits, SearchResults};
 use serde::Serialize;
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -91,19 +95,53 @@ async fn search_files(
         .map_err(|_| "The search stopped unexpectedly. Try again.".to_string())
 }
 
+#[tauri::command]
+fn model_status(models: State<'_, Arc<ModelManager>>) -> ModelView {
+    models.view()
+}
+
+/// Opens the Windows file picker for the model. Like add_folder, it takes no
+/// path from the page.
+#[tauri::command]
+async fn choose_model(
+    app: AppHandle,
+    window: WebviewWindow,
+    models: State<'_, Arc<ModelManager>>,
+) -> Result<ModelView, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Choose a model file")
+        .add_filter("AI model", &["gguf"])
+        .set_parent(&window)
+        .blocking_pick_file();
+    if let Some(file) = picked {
+        let path = file
+            .into_path()
+            .map_err(|_| "That isn't a file on this PC.".to_string())?;
+        models.choose(&path)?;
+    }
+    Ok(models.view())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let settings = app.path().app_config_dir()?.join("folders.json");
-            app.manage(FolderStore::load(settings));
+            let config = app.path().app_config_dir()?;
+            app.manage(FolderStore::load(config.join("folders.json")));
+            let models = ModelManager::load(config.join("settings.json"));
+            models.start();
+            app.manage(models);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             list_folders,
             add_folder,
             remove_folder,
-            search_files
+            search_files,
+            model_status,
+            choose_model
         ])
         .run(tauri::generate_context!())
         .expect("macbar could not start");

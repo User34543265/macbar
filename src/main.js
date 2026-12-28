@@ -16,6 +16,10 @@ const maxSizeInput = document.querySelector("#max-size");
 const resultsSection = document.querySelector("#results");
 const resultList = document.querySelector("#result-list");
 
+const modelButton = document.querySelector("#choose-model");
+const modelName = document.querySelector("#model-name");
+const modelStatus = document.querySelector("#model-status");
+
 const BYTES_PER_MB = 1024 * 1024;
 const dateFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
@@ -182,6 +186,55 @@ async function removeFolder(path) {
   }
 }
 
+const MODEL_MESSAGES = {
+  not_chosen: "No model chosen. Pick a .gguf file to use one.",
+  starting: "Starting…",
+  ready: "Ready. Search doesn't use it yet.",
+};
+
+function showModel({ name, status }) {
+  modelName.hidden = name === null;
+  modelName.textContent = name ?? "";
+  modelButton.textContent = name === null ? "Choose model" : "Change model";
+  const message = status.message ?? MODEL_MESSAGES[status.state];
+  // Only write changes, so screen readers don't repeat the same status.
+  if (modelStatus.textContent !== message) modelStatus.textContent = message;
+  modelStatus.classList.toggle("error", status.state === "failed");
+}
+
+function showModelError(error) {
+  modelStatus.textContent = String(error);
+  modelStatus.classList.add("error");
+}
+
+let choosingModel = false;
+
+async function chooseModel() {
+  choosingModel = true;
+  modelButton.disabled = true;
+  try {
+    showModel(await invoke("choose_model"));
+  } catch (error) {
+    showModelError(error);
+    // Leave the message up for a moment before normal updates resume.
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+  } finally {
+    choosingModel = false;
+    modelButton.disabled = false;
+  }
+}
+
+async function watchModel() {
+  try {
+    const view = await invoke("model_status");
+    if (!choosingModel) showModel(view);
+  } catch (error) {
+    if (!choosingModel) showModelError(error);
+  }
+  setTimeout(watchModel, 1000);
+}
+
+modelButton.addEventListener("click", chooseModel);
 addButton.addEventListener("click", addFolder);
 form.addEventListener("input", updateSearchButton);
 form.addEventListener("submit", (event) => {
@@ -196,4 +249,5 @@ invoke("list_folders")
   })
   .catch((error) => setStatus(String(error), true));
 
+watchModel();
 input.focus();

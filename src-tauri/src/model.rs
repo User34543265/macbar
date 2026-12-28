@@ -1,0 +1,516 @@
+//! Runs the AI model with llama.cpp's server program, on this PC only.
+//!
+//! The model file is the single setting. Everything else here is fixed, and
+//! nothing outside this file decides how the server is started.
+
+use crate::folders::display_path;
+use crate::storage;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::fs::{self, File};
+use std::io::Read;
+use std::net::{Ipv4Addr, TcpListener};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject,
+};
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+const START_TIMEOUT: Duration = Duration::from_secs(120);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const CONTEXT_TOKENS: u32 = 4096;
+/// Six threads were as fast as ten on a 10-core Snapdragon X Plus, and leave
+/// room for other programs.
+const MAX_THREADS: usize = 6;
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Settings {
+    model: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Status {
+    NotChosen,
+    Starting,
+    Ready,
+    Failed { message: String },
+}
+
+#[derive(Debug, Serialize)]
+pub struct ModelView {
+    name: Option<String>,
+    status: Status,
+}
+
+pub struct ModelManager {
+    settings_file: PathBuf,
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    model: Option<PathBuf>,
+    status: Status,
+    server: Option<Server>,
+    /// Goes up with each start, so an older, slower start can't overwrite a
+    /// newer one.
+    generation: u64,
+}
+
+impl ModelManager {
+    pub fn load(settings_file: PathBuf) -> Arc<Self> {
+        let (model, status) = match storage::read_json::<Settings>(&settings_file) {
+            Ok(settings) => (settings.model, Status::NotChosen),
+            Err(_) => (
+                None,
+                failed("Your model setting couldn't be read. Choose the model again."),
+            ),
+        };
+        Arc::new(Self {
+            settings_file,
+            inner: Mutex::new(Inner {
+                model,
+                status,
+                server: None,
+                generation: 0,
+            }),
+        })
+    }
+
+    pub fn view(&self) -> ModelView {
+        let mut inner = self.lock();
+        let stopped = inner.server.as_mut().is_some_and(|s| !s.is_running());
+        if inner.status == Status::Ready && stopped {
+            inner.server = None;
+            inner.status = failed("The model stopped unexpectedly. Choose it again to restart it.");
+        }
+        ModelView {
+            name: inner
+                .model
+                .as_ref()
+                .and_then(|m| m.file_name())
+                .map(|n| n.to_string_lossy().into_owned()),
+            status: inner.status.clone(),
+        }
+    }
+
+    /// Checks and saves the chosen model, then starts it.
+    pub fn choose(self: &Arc<Self>, path: &Path) -> Result<(), String> {
+        let model = check_model_file(path)?;
+        let settings = Settings {
+            model: Some(model.clone()),
+        };
+        storage::write_json(&self.settings_file, &settings)
+            .map_err(|e| format!("Your model setting couldn't be saved: {e}"))?;
+        self.lock().model = Some(model);
+        self.start();
+        Ok(())
+    }
+
+    /// Starts the saved model in the background, if there is one.
+    pub fn start(self: &Arc<Self>) {
+        let (model, generation) = {
+            let mut inner = self.lock();
+            let Some(model) = inner.model.clone() else {
+                return;
+            };
+            inner.generation += 1;
+            // Stops the old model first, so two never share the memory.
+            inner.server = None;
+            inner.status = Status::Starting;
+            (model, inner.generation)
+        };
+        let manager = Arc::clone(self);
+        thread::spawn(move || {
+            let result = manager.run_start(&model, generation);
+            let mut inner = manager.lock();
+            if inner.generation != generation {
+                return;
+            }
+            inner.status = match result {
+                Ok(()) => Status::Ready,
+                Err(message) => {
+                    inner.server = None;
+                    Status::Failed { message }
+                }
+            };
+        });
+    }
+
+    fn run_start(&self, model: &Path, generation: u64) -> Result<(), String> {
+        let model = check_model_file(model)?;
+        let server = Server::start(&find_server_program()?, &model)?;
+        let client = server.client();
+        {
+            let mut inner = self.lock();
+            if inner.generation != generation {
+                return Ok(());
+            }
+            inner.server = Some(server);
+        }
+        client.wait_until_ready(|| {
+            let mut inner = self.lock();
+            inner.generation == generation && inner.server.as_mut().is_some_and(Server::is_running)
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn failed(message: &str) -> Status {
+    Status::Failed {
+        message: message.to_string(),
+    }
+}
+
+/// Resolves the path and confirms it really is a GGUF model file.
+fn check_model_file(path: &Path) -> Result<PathBuf, String> {
+    let real =
+        fs::canonicalize(path).map_err(|e| format!("The model file can't be opened: {e}"))?;
+    let mut magic = [0u8; 4];
+    let is_gguf = real.is_file()
+        && File::open(&real)
+            .and_then(|mut file| file.read_exact(&mut magic))
+            .is_ok()
+        && &magic == b"GGUF";
+    if is_gguf {
+        Ok(real)
+    } else {
+        Err("That isn't a model file macbar can use. Choose a .gguf file.".to_string())
+    }
+}
+
+/// The server program has a fixed location. It is never a setting, so nothing
+/// can point the app at a different program to run.
+fn find_server_program() -> Result<PathBuf, String> {
+    let mut places = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        places.push(exe.with_file_name("llama.cpp"));
+    }
+    if cfg!(debug_assertions) {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        places.push(project.join("llama.cpp").join("b13368"));
+    }
+    places
+        .iter()
+        .map(|folder| folder.join("llama-server.exe"))
+        .find(|program| program.is_file())
+        .ok_or_else(|| "llama.cpp isn't installed with macbar.".to_string())
+}
+
+/// A running model server. Dropping it stops the program.
+struct Server {
+    child: Child,
+    /// Windows ends the server when this closes, even if macbar crashes.
+    _job: OwnedHandle,
+    port: u16,
+    key: String,
+}
+
+impl Server {
+    fn start(program: &Path, model: &Path) -> Result<Self, String> {
+        let port = free_port().map_err(|e| format!("No local port is available: {e}"))?;
+        let key = random_key()?;
+        let mut child = server_command(program, model, port, &key)
+            .spawn()
+            .map_err(|e| format!("llama.cpp couldn't be started: {e}"))?;
+        match end_with_this_app(&child) {
+            Ok(job) => Ok(Self {
+                child,
+                _job: job,
+                port,
+                key,
+            }),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(format!("llama.cpp couldn't be started safely: {e}"))
+            }
+        }
+    }
+
+    fn is_running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn client(&self) -> Client {
+        Client {
+            agent: ureq::Agent::config_builder()
+                .timeout_global(Some(REQUEST_TIMEOUT))
+                // Requests must go straight to this PC, never through a proxy
+                // or on to another address.
+                .proxy(None)
+                .max_redirects(0)
+                .build()
+                .into(),
+            base_url: format!("http://127.0.0.1:{}", self.port),
+            authorization: format!("Bearer {}", self.key),
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn server_command(program: &Path, model: &Path, port: u16, key: &str) -> Command {
+    let threads = thread::available_parallelism().map_or(4, |n| n.get().min(MAX_THREADS));
+    let mut command = Command::new(program);
+    // llama.cpp also reads options from LLAMA_ variables, including one that
+    // turns on built-in tools. Ignore any that are set on this PC.
+    for (name, _) in std::env::vars_os() {
+        if name
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("LLAMA_")
+        {
+            command.env_remove(name);
+        }
+    }
+    command
+        .arg("--model")
+        .arg(display_path(model))
+        .args(["--host", "127.0.0.1"])
+        .args(["--port", &port.to_string()])
+        .args(["--ctx-size", &CONTEXT_TOKENS.to_string()])
+        .args(["--threads", &threads.to_string()])
+        .args(["--parallel", "1"])
+        .args(["--cache-ram", "0"])
+        .args(["--offline", "--no-ui", "--no-slots"])
+        // Not an argument, because other programs can read those.
+        .env("LLAMA_API_KEY", key)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+fn free_port() -> std::io::Result<u16> {
+    Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
+        .local_addr()?
+        .port())
+}
+
+fn random_key() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| format!("A private key couldn't be made: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Ties the child to a Windows job object that ends it when the job closes.
+fn end_with_this_app(child: &Child) -> std::io::Result<OwnedHandle> {
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+    // SAFETY: the handle returned by CreateJobObjectW is checked and then owned
+    // by `job`. `limits` outlives the call that reads it and its size is exact.
+    // `child` keeps its process handle open for the whole function.
+    unsafe {
+        let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if handle.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let job = OwnedHandle::from_raw_handle(handle);
+        let configured = SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of_val(&limits) as u32,
+        );
+        if configured == 0
+            || AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(job)
+    }
+}
+
+struct Client {
+    agent: ureq::Agent,
+    base_url: String,
+    authorization: String,
+}
+
+impl Client {
+    /// Waits for the model to load, then has it write one word to prove it works.
+    fn wait_until_ready(&self, mut still_running: impl FnMut() -> bool) -> Result<(), String> {
+        let started = Instant::now();
+        while self
+            .agent
+            .get(format!("{}/health", self.base_url))
+            .call()
+            .is_err()
+        {
+            if !still_running() {
+                return Err(
+                    "The model couldn't start. The file may be damaged, or there may not be enough free memory."
+                        .to_string(),
+                );
+            }
+            if started.elapsed() > START_TIMEOUT {
+                return Err("The model took too long to start.".to_string());
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+        self.chat("Reply with the word ready.", 8).map(|_| ())
+    }
+
+    fn chat(&self, message: &str, max_tokens: u32) -> Result<String, String> {
+        let error = |e: ureq::Error| format!("The model didn't answer: {e}");
+        let reply: Value = self
+            .agent
+            .post(format!("{}/v1/chat/completions", self.base_url))
+            .header("Authorization", &self.authorization)
+            .send_json(json!({
+                "messages": [{ "role": "user", "content": message }],
+                "max_tokens": max_tokens,
+                "temperature": 0,
+                "chat_template_kwargs": { "enable_thinking": false },
+            }))
+            .map_err(error)?
+            .body_mut()
+            .read_json()
+            .map_err(error)?;
+        reply["choices"][0]["message"]["content"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| "The model's answer couldn't be read.".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(command: &Command) -> Vec<String> {
+        command
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn only_real_gguf_files_are_accepted() {
+        let temp = tempfile::tempdir().unwrap();
+        let (good, fake, tiny) = (
+            temp.path().join("good.gguf"),
+            temp.path().join("fake.gguf"),
+            temp.path().join("tiny.gguf"),
+        );
+        fs::write(&good, b"GGUF and more").unwrap();
+        fs::write(&fake, b"MZ this is a program").unwrap();
+        fs::write(&tiny, b"GG").unwrap();
+        assert!(check_model_file(&good).is_ok());
+        assert!(check_model_file(&fake).is_err());
+        assert!(check_model_file(&tiny).is_err());
+        assert!(check_model_file(temp.path()).is_err());
+        assert!(check_model_file(&temp.path().join("missing.gguf")).is_err());
+    }
+
+    #[test]
+    fn a_rejected_model_does_not_replace_the_setting() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = temp.path().join("settings.json");
+        let fake = temp.path().join("fake.gguf");
+        fs::write(&fake, b"nope").unwrap();
+        let manager = ModelManager::load(settings.clone());
+        assert!(manager.choose(&fake).is_err());
+        assert!(!settings.exists());
+        assert_eq!(manager.view().status, Status::NotChosen);
+    }
+
+    #[test]
+    fn damaged_settings_are_reported() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = temp.path().join("settings.json");
+        fs::write(&settings, "not json").unwrap();
+        let view = ModelManager::load(settings).view();
+        assert!(view.name.is_none());
+        assert!(matches!(view.status, Status::Failed { .. }));
+    }
+
+    #[test]
+    fn server_is_private_and_has_no_tools() {
+        let command = server_command(Path::new("s.exe"), Path::new("m.gguf"), 1234, "secret");
+        let args = args(&command);
+        let host = args.iter().position(|a| a == "--host").unwrap();
+        assert_eq!(args[host + 1], "127.0.0.1");
+        assert!(args.contains(&"--offline".to_string()));
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.contains("tools") || a.contains("mcp"))
+        );
+        assert!(!args.iter().any(|a| a.contains("secret")));
+        assert!(
+            command
+                .get_envs()
+                .any(|(k, v)| k == "LLAMA_API_KEY" && v.is_some_and(|v| v == "secret"))
+        );
+    }
+
+    #[test]
+    fn keys_are_long_and_different() {
+        let (a, b) = (random_key().unwrap(), random_key().unwrap());
+        assert_eq!(a.len(), 64);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn closing_the_job_ends_the_program() {
+        let mut child = Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let job = end_with_this_app(&child).unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        // This is what Windows does by itself when an app crashes.
+        drop(job);
+        let started = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            assert!(started.elapsed() < Duration::from_secs(5), "still running");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Needs a real model, so it only runs when asked:
+    /// set MACBAR_TEST_MODEL to a .gguf file, then `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs a real model file"]
+    fn real_model_starts_answers_and_stops() {
+        let model = std::env::var_os("MACBAR_TEST_MODEL").expect("set MACBAR_TEST_MODEL");
+        let model = check_model_file(Path::new(&model)).unwrap();
+        let mut server = Server::start(&find_server_program().unwrap(), &model).unwrap();
+        let client = server.client();
+        client.wait_until_ready(|| server.is_running()).unwrap();
+        let answer = client.chat("What is the capital of France? One word.", 16);
+        assert!(answer.unwrap().contains("Paris"));
+
+        let stranger = Client {
+            authorization: "Bearer wrong".to_string(),
+            ..server.client()
+        };
+        assert!(stranger.chat("Hello", 4).is_err());
+
+        drop(server);
+        assert!(client.chat("Hello", 4).is_err());
+    }
+}
