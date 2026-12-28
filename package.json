@@ -1,0 +1,14 @@
+{
+  "name": "macbar",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Find files on Windows on Arm from plain-English requests, using a local AI model",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

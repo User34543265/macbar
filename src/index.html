@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>macbar</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script src="main.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>macbar</h1>
+
+      <form id="search-form" role="search">
+        <label for="search-input">What are you looking for?</label>
+        <div class="search-row">
+          <input
+            id="search-input"
+            type="search"
+            maxlength="500"
+            autocomplete="off"
+            placeholder="PDFs about taxes from last month"
+          />
+          <button id="search-button" class="primary" type="submit" disabled>Search</button>
+        </div>
+      </form>
+
+      <p id="status" role="status"></p>
+
+      <section aria-labelledby="folders-heading">
+        <div class="section-head">
+          <h2 id="folders-heading">Folders to search</h2>
+          <button id="add-folder" type="button">Add folder</button>
+        </div>
+        <p id="no-folders" hidden>
+          No folders chosen, so nothing will be searched. Add one to get started.
+        </p>
+        <ul id="folder-list"></ul>
+      </section>
+    </main>
+  </body>
+</html>
