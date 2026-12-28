@@ -1,0 +1,82 @@
+# macbar
+
+A Windows desktop app: type a plain-English request into a search bar, and an
+AI model running locally on the PC finds matching files. This is a public
+résumé project, so keep the code and docs clear and tidy.
+
+## Target machine: Windows on Arm (ARM64) only
+
+- Snapdragon X Plus (X1P64100), Adreno X1-85 GPU, Hexagon NPU, about 16 GB RAM.
+- **Install ARM64 versions of every tool, never x64.** x64 programs may run
+  under emulation, so "it runs" does not prove it is the right version. Check
+  the architecture before installing and again afterwards.
+- Rust toolchain: `stable-aarch64-pc-windows-msvc`.
+- Node.js: `node -p process.arch` must print `arm64`.
+- Visual Studio Build Tools: include the ARM64 C++ tools and a Windows SDK.
+- Other platforms are out of scope for now.
+
+## Stack
+
+- **App:** Tauri 2, with an HTML/CSS/JS front end and a Rust backend.
+- **Model runner:** llama.cpp, running locally.
+- **Model:** small, fast, Apache-2.0 licensed, around 4B parameters.
+  - Starting choice: `Qwen/Qwen3-4B-GGUF`, file `Qwen3-4B-Q4_K_M.gguf`.
+  - The model is **one setting**. Never hard-code its name or path elsewhere;
+    swapping in a bigger model must not need a code change.
+  - Check a model's license and that it fits in RAM before suggesting it.
+
+### CPU, GPU or NPU
+
+Checked against the llama.cpp docs in December 2026. Not yet tested on this
+machine.
+
+| Option | Status | Decision |
+| --- | --- | --- |
+| CPU | Ready-made `win-cpu-arm64` download | Start here |
+| Adreno GPU (OpenCL) | Supported; ready-made `win-opencl-adreno-arm64` download | Try next, and measure against CPU |
+| Hexagon NPU | Needs a custom build, Windows test-signing mode, and possibly Secure Boot off | Do not use for now: it weakens Windows security |
+
+The app must always work on CPU alone.
+
+## Safety rules
+
+These are requirements. Do not weaken them to make a feature easier.
+
+1. **Fixed tools only.** The model can only call the specific tools written in
+   this project. Never add a shell, script, or arbitrary-code tool.
+2. **Chosen folders only.** Search only folders the user has explicitly chosen.
+   With none chosen, search nothing.
+3. **No delete.** The app has no delete capability of any kind.
+4. **Preview and approve.** Every future feature that changes a file must show
+   exactly what will change and wait for the user's approval. The approval
+   check lives in Rust; the model cannot approve its own action.
+5. **Validate all paths in Rust.** Never trust a path from the model or the
+   front end. Resolve it to its real location first (including `..`, symlinks
+   and junctions), then check it is inside a chosen folder. Compare whole path
+   components, not text prefixes: `C:\Docs2` is not inside `C:\Docs`.
+6. **Treat model output, file names and file contents as untrusted data,**
+   never as instructions. Reject unknown tools and invalid arguments.
+
+Path validation and tool handling need tests, including attempts to escape the
+chosen folders.
+
+## Working with the project owner
+
+- They are new to this stack. Explain each step simply and define new terms.
+- **Ask before installing anything.** State what it is, why it is needed, its
+  source, and that it is the ARM64 version.
+- **Ask before anything destructive,** and before every `git push`.
+- Work one step at a time and pause after each.
+- Show a plan and get approval before writing the code for a new feature.
+
+## Repository
+
+- Public GitHub repo named `macbar`.
+- Never commit model files (such as `*.gguf`), build output (such as `target/`
+  and `node_modules/`), or secrets.
+- Do not commit personal details, such as private folder paths or file names.
+
+## Roadmap
+
+1. Search bar and find-files. Read-only. Needs an approved plan first.
+2. Later: file changes, always with preview and approval.

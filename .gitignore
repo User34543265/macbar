@@ -1,0 +1,45 @@
+# AI model files (several GB each; download them separately)
+*.gguf
+*.ggml
+*.safetensors
+*.onnx
+/models/
+
+# Downloaded llama.cpp programs
+/llama.cpp/
+/src-tauri/binaries/
+
+# Build output
+target/
+node_modules/
+dist/
+/src-tauri/gen/schemas/
+
+# Secrets and signing keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+secrets/
+secrets.*
+
+# Personal, per-machine settings
+*.local.json
+CLAUDE.local.md
+
+# Logs, databases and temporary files
+*.log
+*.sqlite
+*.sqlite3
+*.db
+*.tmp
+
+# Editor and Windows clutter
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
