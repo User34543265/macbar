@@ -11,22 +11,29 @@
     <main>
       <h1>macbar</h1>
 
-      <form id="search-form" role="search">
-        <label for="search-input">Words in the file name</label>
+      <form id="request-form" role="search">
+        <label for="request">What are you looking for?</label>
         <div class="search-row">
           <input
-            id="search-input"
+            id="request"
             type="search"
-            maxlength="200"
+            maxlength="500"
             autocomplete="off"
-            placeholder="tax 2026"
+            placeholder="PDFs about taxes from last month"
           />
-          <button id="search-button" class="primary" type="submit" disabled>Search</button>
+          <button id="request-button" class="primary" type="submit" disabled>Search</button>
         </div>
+        <p id="request-hint" hidden></p>
+      </form>
 
+      <form id="filter-form">
         <fieldset>
           <legend>Filters</legend>
-          <div class="wide">
+          <div class="half">
+            <label for="words">Words in the name</label>
+            <input id="words" type="text" maxlength="200" autocomplete="off" />
+          </div>
+          <div class="half">
             <label for="types">File types</label>
             <input id="types" type="text" maxlength="200" autocomplete="off" placeholder="pdf, docx" />
           </div>
@@ -47,6 +54,10 @@
             <input id="max-size" type="number" min="0" max="1000000" step="any" />
           </div>
         </fieldset>
+        <div class="filter-actions">
+          <button id="filter-button" type="submit" disabled>Search with these filters</button>
+          <button id="clear-button" type="button" disabled>Clear</button>
+        </div>
       </form>
 
       <p id="status" role="status"></p>

@@ -53,6 +53,11 @@ Check SHA-256 checksums after downloading either one.
 - Quick tests: `npm test`
 - Real model: set `MACBAR_TEST_MODEL` to a `.gguf` file, then run
   `npm test -- -- --ignored`
+- Plain-English accuracy: `src-tauri/eval/practice.json` is for improving the
+  instructions. `final.json` is for the reported score, so never tune against it;
+  write new requests if it has been used that way. First run, December 2026:
+  14 of 20 exactly right with Qwen3-4B. Main weakness: it can drop the topic from
+  short requests such as "insurance PDFs".
 
 ## Safety rules
 

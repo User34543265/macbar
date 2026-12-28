@@ -1,8 +1,13 @@
 const { invoke } = window.__TAURI__.core;
 
-const form = document.querySelector("#search-form");
-const input = document.querySelector("#search-input");
-const searchButton = document.querySelector("#search-button");
+const requestForm = document.querySelector("#request-form");
+const requestInput = document.querySelector("#request");
+const requestButton = document.querySelector("#request-button");
+const requestHint = document.querySelector("#request-hint");
+const filterForm = document.querySelector("#filter-form");
+const filterButton = document.querySelector("#filter-button");
+const clearButton = document.querySelector("#clear-button");
+const wordsInput = document.querySelector("#words");
 const addButton = document.querySelector("#add-folder");
 const folderList = document.querySelector("#folder-list");
 const noFolders = document.querySelector("#no-folders");
@@ -27,6 +32,7 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
 });
 
 let folderCount = 0;
+let modelState = "starting";
 let searching = false;
 
 function setStatus(message, isError = false) {
@@ -34,11 +40,20 @@ function setStatus(message, isError = false) {
   statusLine.classList.toggle("error", isError);
 }
 
-function updateSearchButton() {
-  const hasFilter = [...form.querySelectorAll("input")].some(
+function updateButtons() {
+  const hasFilter = [...filterForm.querySelectorAll("input")].some(
     (field) => field.value.trim() !== "",
   );
-  searchButton.disabled = searching || folderCount === 0 || !hasFilter;
+  const canSearch = !searching && folderCount > 0;
+  filterButton.disabled = !canSearch || !hasFilter;
+  clearButton.disabled = searching || !hasFilter;
+  requestButton.disabled =
+    !canSearch || modelState !== "ready" || requestInput.value.trim() === "";
+  requestHint.hidden = modelState === "ready";
+  requestHint.textContent =
+    modelState === "starting"
+      ? "The AI model is starting. You can use the filters now."
+      : "Plain-English search needs an AI model. Choose one below, or use the filters.";
 }
 
 function toBytes(field) {
@@ -48,13 +63,23 @@ function toBytes(field) {
 // Rust checks all of these again before using them.
 function readFilters() {
   return {
-    name_words: input.value.split(/\s+/).filter(Boolean),
+    name_words: wordsInput.value.split(/\s+/).filter(Boolean),
     extensions: typesInput.value.split(/[\s,;]+/).filter(Boolean),
     modified_after: afterInput.value || null,
     modified_before: beforeInput.value || null,
     min_size_bytes: toBytes(minSizeInput),
     max_size_bytes: toBytes(maxSizeInput),
   };
+}
+
+function showFilters(filters) {
+  const toMb = (bytes) => (bytes === null ? "" : String(bytes / BYTES_PER_MB));
+  wordsInput.value = filters.name_words.join(" ");
+  typesInput.value = filters.extensions.join(", ");
+  afterInput.value = filters.modified_after ?? "";
+  beforeInput.value = filters.modified_before ?? "";
+  minSizeInput.value = toMb(filters.min_size_bytes);
+  maxSizeInput.value = toMb(filters.max_size_bytes);
 }
 
 function formatSize(bytes) {
@@ -113,11 +138,17 @@ function describeResults({ files, total, timed_out, unreadable_folders, unavaila
   return notes.join(" ");
 }
 
-async function search() {
+// With a request, the model fills in the filters first. Either way, the search
+// uses exactly what the filter boxes show.
+async function search(request = null) {
   searching = true;
-  updateSearchButton();
-  setStatus("Searching…");
+  updateButtons();
   try {
+    if (request !== null) {
+      setStatus("Reading your request…");
+      showFilters(await invoke("read_request", { request }));
+    }
+    setStatus("Searching…");
     const results = await invoke("search_files", { filters: readFilters() });
     showResults(results);
     setStatus(describeResults(results));
@@ -126,7 +157,7 @@ async function search() {
     setStatus(String(error), true);
   } finally {
     searching = false;
-    updateSearchButton();
+    updateButtons();
   }
 }
 
@@ -159,7 +190,7 @@ function showFolders(folders) {
       return item;
     }),
   );
-  updateSearchButton();
+  updateButtons();
 }
 
 async function addFolder() {
@@ -189,10 +220,12 @@ async function removeFolder(path) {
 const MODEL_MESSAGES = {
   not_chosen: "No model chosen. Pick a .gguf file to use one.",
   starting: "Starting…",
-  ready: "Ready. Search doesn't use it yet.",
+  ready: "Ready.",
 };
 
 function showModel({ name, status }) {
+  modelState = status.state;
+  updateButtons();
   modelName.hidden = name === null;
   modelName.textContent = name ?? "";
   modelButton.textContent = name === null ? "Choose model" : "Change model";
@@ -236,10 +269,20 @@ async function watchModel() {
 
 modelButton.addEventListener("click", chooseModel);
 addButton.addEventListener("click", addFolder);
-form.addEventListener("input", updateSearchButton);
-form.addEventListener("submit", (event) => {
+requestForm.addEventListener("input", updateButtons);
+filterForm.addEventListener("input", updateButtons);
+clearButton.addEventListener("click", () => {
+  filterForm.reset();
+  updateButtons();
+  wordsInput.focus();
+});
+requestForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!searchButton.disabled) search();
+  if (!requestButton.disabled) search(requestInput.value);
+});
+filterForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!filterButton.disabled) search();
 });
 
 invoke("list_folders")
@@ -250,4 +293,4 @@ invoke("list_folders")
   .catch((error) => setStatus(String(error), true));
 
 watchModel();
-input.focus();
+requestInput.focus();

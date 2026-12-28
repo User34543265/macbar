@@ -16,15 +16,15 @@ const MAX_EXTENSION_CHARS: usize = 15;
 
 /// Filters as they arrive from outside. Unknown fields are refused, and there
 /// is deliberately no way to name a folder here.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Filters {
-    name_words: Vec<String>,
-    extensions: Vec<String>,
-    modified_after: Option<String>,
-    modified_before: Option<String>,
-    min_size_bytes: Option<u64>,
-    max_size_bytes: Option<u64>,
+    pub name_words: Vec<String>,
+    pub extensions: Vec<String>,
+    pub modified_after: Option<String>,
+    pub modified_before: Option<String>,
+    pub min_size_bytes: Option<u64>,
+    pub max_size_bytes: Option<u64>,
 }
 
 /// Filters that have been checked and are ready to use.
@@ -285,7 +285,7 @@ fn clean(values: Vec<String>, normalize: impl Fn(&str) -> String) -> Vec<String>
 }
 
 /// Reads a date written as YYYY-MM-DD.
-fn parse_date(text: &str) -> Result<Date, String> {
+pub fn parse_date(text: &str) -> Result<Date, String> {
     let error = || format!("\"{text}\" isn't a valid date. Use year-month-day, like 2026-11-30.");
     let parts: Vec<&str> = text.trim().split('-').collect();
     let [year, month, day] = parts[..] else {

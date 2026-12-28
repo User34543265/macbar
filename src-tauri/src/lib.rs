@@ -1,5 +1,6 @@
 mod folders;
 mod model;
+mod requests;
 mod search;
 mod storage;
 
@@ -124,6 +125,28 @@ async fn choose_model(
     Ok(models.view())
 }
 
+/// Has the model turn a plain-English request into filters. It returns them for
+/// the user to see and change, and doesn't search by itself.
+#[tauri::command]
+async fn read_request(
+    request: String,
+    models: State<'_, Arc<ModelManager>>,
+) -> Result<Filters, String> {
+    let client = models.client()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let today = requests::today()?;
+        let answer = client.fill_in_filters(&requests::prepare(&request, today)?)?;
+        let filters = requests::to_filters(&answer, &request, today)?;
+        if filters == Filters::default() {
+            return Err("I couldn't find anything to search for in that. Try naming a topic, file type or date.".to_string());
+        }
+        filters.clone().validate()?;
+        Ok(filters)
+    })
+    .await
+    .map_err(|_| "Reading the request stopped unexpectedly. Try again.".to_string())?
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -141,7 +164,8 @@ pub fn run() {
             remove_folder,
             search_files,
             model_status,
-            choose_model
+            choose_model,
+            read_request
         ])
         .run(tauri::generate_context!())
         .expect("macbar could not start");

@@ -4,6 +4,7 @@
 //! nothing outside this file decides how the server is started.
 
 use crate::folders::display_path;
+use crate::requests;
 use crate::storage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,6 +28,7 @@ use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 const START_TIMEOUT: Duration = Duration::from_secs(120);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const CONTEXT_TOKENS: u32 = 4096;
+const MAX_ANSWER_TOKENS: u32 = 250;
 /// Six threads were as fast as ten on a 10-core Snapdragon X Plus, and leave
 /// room for other programs.
 const MAX_THREADS: usize = 6;
@@ -100,6 +102,18 @@ impl ModelManager {
                 .and_then(|m| m.file_name())
                 .map(|n| n.to_string_lossy().into_owned()),
             status: inner.status.clone(),
+        }
+    }
+
+    /// A connection to the model, if it is ready to answer.
+    pub fn client(&self) -> Result<Client, String> {
+        let inner = self.lock();
+        match (&inner.status, &inner.server) {
+            (Status::Ready, Some(server)) => Ok(server.client()),
+            (Status::Starting, _) => {
+                Err("The model is still starting. Try again soon.".to_string())
+            }
+            _ => Err("The AI model isn't running. Check it under AI model.".to_string()),
         }
     }
 
@@ -341,14 +355,16 @@ fn end_with_this_app(child: &Child) -> std::io::Result<OwnedHandle> {
     }
 }
 
-struct Client {
+#[derive(Clone)]
+pub struct Client {
     agent: ureq::Agent,
     base_url: String,
     authorization: String,
 }
 
 impl Client {
-    /// Waits for the model to load, then has it write one word to prove it works.
+    /// Waits for the model to load, then sends a first request. That proves
+    /// it works, and gets the instructions loaded so later requests are faster.
     fn wait_until_ready(&self, mut still_running: impl FnMut() -> bool) -> Result<(), String> {
         let started = Instant::now();
         while self
@@ -368,21 +384,35 @@ impl Client {
             }
             thread::sleep(Duration::from_millis(250));
         }
-        self.chat("Reply with the word ready.", 8).map(|_| ())
+        self.fill_in_filters("Request: photos").map(|_| ())
     }
 
-    fn chat(&self, message: &str, max_tokens: u32) -> Result<String, String> {
+    /// Asks the model to fill in the search filters. llama.cpp only lets it
+    /// write JSON in the shape of `answer_schema`.
+    pub fn fill_in_filters(&self, request: &str) -> Result<String, String> {
+        self.complete(json!({
+            "messages": requests::conversation(request),
+            "max_tokens": MAX_ANSWER_TOKENS,
+            "temperature": 0,
+            "chat_template_kwargs": { "enable_thinking": false },
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "find_files",
+                    "strict": true,
+                    "schema": requests::answer_schema(),
+                },
+            },
+        }))
+    }
+
+    fn complete(&self, body: Value) -> Result<String, String> {
         let error = |e: ureq::Error| format!("The model didn't answer: {e}");
         let reply: Value = self
             .agent
             .post(format!("{}/v1/chat/completions", self.base_url))
             .header("Authorization", &self.authorization)
-            .send_json(json!({
-                "messages": [{ "role": "user", "content": message }],
-                "max_tokens": max_tokens,
-                "temperature": 0,
-                "chat_template_kwargs": { "enable_thinking": false },
-            }))
+            .send_json(body)
             .map_err(error)?
             .body_mut()
             .read_json()
@@ -501,16 +531,42 @@ mod tests {
         let mut server = Server::start(&find_server_program().unwrap(), &model).unwrap();
         let client = server.client();
         client.wait_until_ready(|| server.is_running()).unwrap();
-        let answer = client.chat("What is the capital of France? One word.", 16);
-        assert!(answer.unwrap().contains("Paris"));
+        assert!(client.fill_in_filters("Request: photos").is_ok());
 
         let stranger = Client {
             authorization: "Bearer wrong".to_string(),
             ..server.client()
         };
-        assert!(stranger.chat("Hello", 4).is_err());
+        assert!(stranger.fill_in_filters("Request: photos").is_err());
 
         drop(server);
-        assert!(client.chat("Hello", 4).is_err());
+        assert!(client.fill_in_filters("Request: photos").is_err());
+    }
+
+    fn score_with_real_model(samples: &str) -> (usize, usize) {
+        let model = std::env::var_os("MACBAR_TEST_MODEL").expect("set MACBAR_TEST_MODEL");
+        let model = check_model_file(Path::new(&model)).unwrap();
+        let mut server = Server::start(&find_server_program().unwrap(), &model).unwrap();
+        let client = server.client();
+        client.wait_until_ready(|| server.is_running()).unwrap();
+        requests::tests::score(samples, |request| client.fill_in_filters(request))
+    }
+
+    /// The set to use while improving the instructions.
+    #[test]
+    #[ignore = "needs a real model file"]
+    fn real_model_practice_score() {
+        score_with_real_model(include_str!("../eval/practice.json"));
+    }
+
+    /// The set for the reported score. Don't tune the instructions against it.
+    #[test]
+    #[ignore = "needs a real model file"]
+    fn real_model_final_score() {
+        let (correct, total) = score_with_real_model(include_str!("../eval/final.json"));
+        assert!(
+            correct * 10 >= total * 7,
+            "only {correct} of {total} correct"
+        );
     }
 }
