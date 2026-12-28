@@ -3,6 +3,7 @@ name = "macbar"
 version = "0.1.0"
 description = "Find files from plain-English requests, using a local AI model"
 edition = "2024"
+license = "MIT"
 rust-version = "1.94"
 publish = false
 

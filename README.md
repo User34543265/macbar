@@ -130,3 +130,8 @@ npm test -- -- --ignored --nocapture real_model_final_score
 - It searches file names, types, dates and sizes, not the text inside files.
 - It runs only on Windows on Arm, and there is no installer yet.
 - Requests in languages other than English haven't been tested.
+
+## License
+
+[MIT](LICENSE). llama.cpp (MIT) and Qwen3-4B (Apache 2.0) are downloaded
+separately and have their own licenses.
