@@ -1,0 +1,9 @@
+# macbar must never delete or replace a user's file. These calls can, so the
+# code checker refuses them outside tests.
+disallowed-methods = [
+  { path = "std::fs::remove_file", reason = "macbar has no delete" },
+  { path = "std::fs::remove_dir", reason = "macbar has no delete" },
+  { path = "std::fs::remove_dir_all", reason = "macbar has no delete" },
+  { path = "std::fs::rename", reason = "it replaces existing files; see apply.rs" },
+  { path = "std::fs::copy", reason = "it replaces existing files" },
+]

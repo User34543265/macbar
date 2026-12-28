@@ -76,6 +76,13 @@ Check SHA-256 checksums after downloading either one.
 - `plan.rs` finds the real files, checks names and destinations, and builds the
   exact list to approve. Only the plan's id comes back from the page. A plan works
   once, lasts 10 minutes, and is cancelled by a new request.
+- `apply.rs` is the only code that changes the user's files. It checks the whole plan
+  again before starting, holds the folders open so they can't be swapped, and moves
+  with `MoveFileExW` and no flags, which can't replace a file.
+- `action_log.rs` writes `actions.jsonl` in the app's settings folder: one line
+  before each step and one after. If it can't be written, nothing is changed.
+- `clippy.toml` bans delete, rename and copy calls outside tests. Run
+  `cargo clippy` in `src-tauri` before committing.
 - If the model drops a word that describes the files, Rust puts it back or refuses,
   so a plan never covers more than was asked for.
 - `eval/organize-practice.json` is for tuning and `organize-final.json` for the
@@ -123,6 +130,5 @@ chosen folders.
 
 1. Search bar and find-files. Read-only. Needs an approved plan first.
 2. Organize files, always with preview and approval. Built one piece at a time:
-   corner window and hotkey (done), preview and approve (done, but approving does
-   not change files yet), then move, rename, create folder, and undo from an
-   action log. Never overwrite a file.
+   corner window and hotkey (done), preview and approve (done), move with an action
+   log (done), then rename, create folder, and undo. Never overwrite a file.

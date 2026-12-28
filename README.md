@@ -31,8 +31,11 @@ on it to behave. The Rust code sets the limits:
 - **It can't choose where to look.** The filters have no folder field, and only
   folders picked in the Windows dialog are searched.
 - **It never sees your files.** Results go from Rust to the screen.
-- **Nothing can be changed or deleted.** macbar only reads names, dates and
-  sizes, and writes only its own settings and app data.
+- **Nothing changes without approval.** macbar can move files into a folder, but
+  only after you approve the exact list. Rust checks everything again first, and
+  logs each step before doing it.
+- **Nothing can be deleted or replaced.** There is no delete code, and a move fails
+  if the name is already taken. It never reads what is inside your files.
 - **Searches can't leave your folders.** Links are never followed, and each
   result's real location is checked. Tests cover `..`, similarly named folders
   and Windows junctions.

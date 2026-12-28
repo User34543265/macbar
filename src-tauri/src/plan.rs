@@ -18,7 +18,8 @@ const MAX_NAME_CHARS: usize = 120;
 const PLAN_LIFETIME: Duration = Duration::from_secs(10 * 60);
 const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Step {
     CreateFolder(PathBuf),
     /// Also used for renaming, which is a move within the same folder.
@@ -30,15 +31,25 @@ pub enum Step {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Skipped {
-    name: String,
-    reason: &'static str,
+    pub name: String,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    title: String,
-    steps: Vec<Step>,
-    skipped: Vec<Skipped>,
+    pub title: String,
+    pub steps: Vec<Step>,
+    pub skipped: Vec<Skipped>,
+}
+
+impl Plan {
+    /// True for plans that move files, as opposed to renaming them or only
+    /// making a folder.
+    pub fn moves_files(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|s| matches!(s, Step::MoveFile { from, to } if from.parent() != to.parent()))
+    }
 }
 
 /// What the window shows. It is only text: the real paths stay in Rust.
@@ -68,7 +79,7 @@ enum StepView {
     },
 }
 
-fn file_name(path: &Path) -> String {
+pub fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -145,7 +156,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
 }
 
 /// True if anything is there, including a link that leads nowhere.
-fn is_taken(path: &Path) -> bool {
+pub fn is_taken(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
@@ -324,7 +335,7 @@ impl Changes {
     fn skip(&mut self, file: &Path, reason: &'static str) {
         self.skipped.push(Skipped {
             name: file_name(file),
-            reason,
+            reason: reason.to_string(),
         });
     }
 

@@ -1,3 +1,8 @@
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
+mod action_log;
+mod apply;
 mod corner;
 mod folders;
 mod model;
@@ -7,6 +12,8 @@ mod requests;
 mod search;
 mod storage;
 
+use action_log::ActionLog;
+use apply::Outcome;
 use corner::CornerWindow;
 use folders::{AddOutcome, FolderStore, FolderView};
 use model::{Client, ModelManager, ModelView};
@@ -209,9 +216,26 @@ fn read_reply(client: &Client, roots: &[PathBuf], request: &str) -> Result<Read,
 /// The Approve button. It sends only the id of the plan on screen, so the page
 /// can't change what was approved.
 #[tauri::command]
-fn approve_plan(id: u64, plans: State<'_, PlanStore>) -> Result<String, String> {
-    plans.approve(id)?;
-    Ok("Approved. This version doesn't change files yet, so nothing was touched.".to_string())
+async fn approve_plan(
+    id: u64,
+    plans: State<'_, PlanStore>,
+    store: State<'_, FolderStore>,
+    log: State<'_, Arc<ActionLog>>,
+) -> Result<Outcome, String> {
+    let plan = plans.approve(id)?;
+    if !plan.moves_files() {
+        return Ok(Outcome {
+            message: "Approved, but this version can only move files. Nothing was touched."
+                .to_string(),
+            problems: Vec::new(),
+        });
+    }
+    let (roots, log) = (store.roots(), Arc::clone(&log));
+    tauri::async_runtime::spawn_blocking(move || apply::apply(&plan, &roots, &log))
+        .await
+        .map_err(|_| {
+            "macbar stopped unexpectedly. Check the action log to see what was moved.".to_string()
+        })?
 }
 
 #[tauri::command]
@@ -288,6 +312,7 @@ pub fn run() {
         .setup(|app| {
             let config = app.path().app_config_dir()?;
             app.manage(FolderStore::load(config.join("folders.json")));
+            app.manage(Arc::new(ActionLog::new(config.join("actions.jsonl"))));
             let models = ModelManager::load(config.join("settings.json"));
             models.start();
             app.manage(models);

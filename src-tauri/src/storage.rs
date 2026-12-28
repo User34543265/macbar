@@ -23,5 +23,7 @@ pub fn write_json<T: Serialize + ?Sized>(file: &Path, value: &T) -> std::io::Res
     }
     let temporary = file.with_extension("json.tmp");
     fs::write(&temporary, json)?;
+    // Replacing is right here: it's one of macbar's own settings files.
+    #[allow(clippy::disallowed_methods)]
     fs::rename(&temporary, file)
 }

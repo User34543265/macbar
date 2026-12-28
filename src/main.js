@@ -194,18 +194,18 @@ function showPlan({ id, title, steps, skipped }) {
     }),
   );
   planSkipped.hidden = skipped.length === 0;
-  skippedList.replaceChildren(
-    ...skipped.map(({ name, reason }) => {
-      const item = document.createElement("li");
-      item.append(textLine("", `${name}: ${reason}`));
-      return item;
-    }),
-  );
+  skippedList.replaceChildren(...skipped.map(problemItem));
   planId = id;
   approveButton.disabled = false;
   showView(planView);
   // Not the Approve button, so an extra Enter can't approve by accident.
   planTitle.focus();
+}
+
+function problemItem({ name, reason }) {
+  const item = document.createElement("li");
+  item.append(textLine("", `${name}: ${reason}`));
+  return item;
 }
 
 // Leaving a plan any other way than Approve cancels it in Rust too.
@@ -220,15 +220,21 @@ async function approvePlan() {
   if (id === null) return;
   planId = null;
   approveButton.disabled = true;
-  let message;
-  let failed = false;
+  cancelButton.disabled = true;
+  searching = true;
+  updateButtons();
   try {
-    message = await invoke("approve_plan", { id });
+    const { message, problems } = await invoke("approve_plan", { id });
+    showMessage(message, problems.length > 0);
+    resultList.replaceChildren(...problems.map(problemItem));
   } catch (error) {
-    message = String(error);
-    failed = true;
+    showMessage(String(error), true);
+  } finally {
+    cancelButton.disabled = false;
+    searching = false;
+    updateButtons();
+    restartIdleTimer();
   }
-  showMessage(message, failed);
 }
 
 function showMessage(message, isError = false) {
