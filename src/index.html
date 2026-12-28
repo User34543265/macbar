@@ -12,20 +12,49 @@
       <h1>macbar</h1>
 
       <form id="search-form" role="search">
-        <label for="search-input">What are you looking for?</label>
+        <label for="search-input">Words in the file name</label>
         <div class="search-row">
           <input
             id="search-input"
             type="search"
-            maxlength="500"
+            maxlength="200"
             autocomplete="off"
-            placeholder="PDFs about taxes from last month"
+            placeholder="tax 2026"
           />
           <button id="search-button" class="primary" type="submit" disabled>Search</button>
         </div>
+
+        <fieldset>
+          <legend>Filters</legend>
+          <div class="wide">
+            <label for="types">File types</label>
+            <input id="types" type="text" maxlength="200" autocomplete="off" placeholder="pdf, docx" />
+          </div>
+          <div>
+            <label for="after">Changed from</label>
+            <input id="after" type="date" min="1970-01-01" max="2999-12-31" />
+          </div>
+          <div>
+            <label for="before">Changed up to</label>
+            <input id="before" type="date" min="1970-01-01" max="2999-12-31" />
+          </div>
+          <div>
+            <label for="min-size">Smallest size (MB)</label>
+            <input id="min-size" type="number" min="0" max="1000000" step="any" />
+          </div>
+          <div>
+            <label for="max-size">Largest size (MB)</label>
+            <input id="max-size" type="number" min="0" max="1000000" step="any" />
+          </div>
+        </fieldset>
       </form>
 
       <p id="status" role="status"></p>
+
+      <section id="results" aria-labelledby="results-heading" hidden>
+        <h2 id="results-heading">Results</h2>
+        <ul id="result-list"></ul>
+      </section>
 
       <section aria-labelledby="folders-heading">
         <div class="section-head">

@@ -1,9 +1,17 @@
 mod folders;
+mod search;
 
 use folders::{AddOutcome, FolderStore, FolderView};
+use search::{Filters, Limits, SearchResults};
 use serde::Serialize;
+use std::time::Duration;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
+
+const SEARCH_LIMITS: Limits = Limits {
+    max_results: 200,
+    max_time: Duration::from_secs(30),
+};
 
 #[derive(Serialize)]
 struct FolderList {
@@ -66,6 +74,23 @@ fn remove_folder(path: String, store: State<'_, FolderStore>) -> Result<Vec<Fold
     Ok(store.list())
 }
 
+/// Finds files in the chosen folders. The filters can't name a folder, and the
+/// work runs on a background thread so the window stays responsive.
+#[tauri::command]
+async fn search_files(
+    filters: Filters,
+    store: State<'_, FolderStore>,
+) -> Result<SearchResults, String> {
+    let query = filters.validate()?;
+    let roots = store.roots();
+    if roots.is_empty() {
+        return Err("Choose a folder to search first.".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || search::search(&roots, &query, &SEARCH_LIMITS))
+        .await
+        .map_err(|_| "The search stopped unexpectedly. Try again.".to_string())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -77,7 +102,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_folders,
             add_folder,
-            remove_folder
+            remove_folder,
+            search_files
         ])
         .run(tauri::generate_context!())
         .expect("macbar could not start");

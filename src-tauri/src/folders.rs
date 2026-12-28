@@ -64,6 +64,11 @@ impl FolderStore {
             .collect()
     }
 
+    /// The real locations of the chosen folders, for searching.
+    pub fn roots(&self) -> Vec<PathBuf> {
+        self.lock().clone()
+    }
+
     /// Resolves the folder to its real location, then adds it to the list.
     pub fn add(&self, path: &Path) -> Result<AddOutcome, String> {
         let real =
@@ -126,7 +131,7 @@ impl FolderStore {
 }
 
 /// Windows adds `\\?\` to resolved paths. Hide it when showing them to people.
-fn display_path(path: &Path) -> String {
+pub(crate) fn display_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{share}")

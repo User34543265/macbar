@@ -1,8 +1,12 @@
 fn main() {
     // Listing our commands here means the window can call only the ones that
     // capabilities/default.json explicitly allows.
-    let manifest =
-        tauri_build::AppManifest::new().commands(&["list_folders", "add_folder", "remove_folder"]);
+    let manifest = tauri_build::AppManifest::new().commands(&[
+        "list_folders",
+        "add_folder",
+        "remove_folder",
+        "search_files",
+    ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to run the Tauri build script");
 }

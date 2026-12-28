@@ -43,7 +43,31 @@ h2 {
 
 label {
   display: block;
+  margin-bottom: 4px;
+}
+
+fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+fieldset .wide {
+  grid-column: 1 / -1;
+}
+
+legend {
   margin-bottom: 8px;
+  padding: 0;
+  font-weight: 600;
+}
+
+fieldset input {
+  width: 100%;
+  padding: 7px 10px;
 }
 
 .search-row {
@@ -112,7 +136,12 @@ button.primary {
   color: var(--muted);
 }
 
-#folder-list {
+#results {
+  margin-bottom: 32px;
+}
+
+#folder-list,
+#result-list {
   margin: 12px 0 0;
   padding: 0;
   list-style: none;
@@ -125,6 +154,23 @@ button.primary {
   gap: 16px;
   padding: 10px 0;
   border-top: 1px solid var(--border);
+}
+
+#result-list li {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.file-name {
+  font-weight: 600;
+}
+
+.file-folder,
+.file-details {
+  display: block;
+  color: var(--muted);
+  font-size: 0.875rem;
 }
 
 .folder-path {

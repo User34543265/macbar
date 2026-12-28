@@ -8,7 +8,22 @@ const folderList = document.querySelector("#folder-list");
 const noFolders = document.querySelector("#no-folders");
 const statusLine = document.querySelector("#status");
 
+const typesInput = document.querySelector("#types");
+const afterInput = document.querySelector("#after");
+const beforeInput = document.querySelector("#before");
+const minSizeInput = document.querySelector("#min-size");
+const maxSizeInput = document.querySelector("#max-size");
+const resultsSection = document.querySelector("#results");
+const resultList = document.querySelector("#result-list");
+
+const BYTES_PER_MB = 1024 * 1024;
+const dateFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
 let folderCount = 0;
+let searching = false;
 
 function setStatus(message, isError = false) {
   statusLine.textContent = message;
@@ -16,7 +31,99 @@ function setStatus(message, isError = false) {
 }
 
 function updateSearchButton() {
-  searchButton.disabled = folderCount === 0 || input.value.trim() === "";
+  const hasFilter = [...form.querySelectorAll("input")].some(
+    (field) => field.value.trim() !== "",
+  );
+  searchButton.disabled = searching || folderCount === 0 || !hasFilter;
+}
+
+function toBytes(field) {
+  return field.value === "" ? null : Math.round(Number(field.value) * BYTES_PER_MB);
+}
+
+// Rust checks all of these again before using them.
+function readFilters() {
+  return {
+    name_words: input.value.split(/\s+/).filter(Boolean),
+    extensions: typesInput.value.split(/[\s,;]+/).filter(Boolean),
+    modified_after: afterInput.value || null,
+    modified_before: beforeInput.value || null,
+    min_size_bytes: toBytes(minSizeInput),
+    max_size_bytes: toBytes(maxSizeInput),
+  };
+}
+
+function formatSize(bytes) {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let unit = 0;
+  while (bytes >= 1024 && unit < units.length - 1) {
+    bytes /= 1024;
+    unit += 1;
+  }
+  return `${bytes.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[unit]}`;
+}
+
+function showResults({ files }) {
+  resultsSection.hidden = files.length === 0;
+  resultList.replaceChildren(
+    ...files.map((file) => {
+      const item = document.createElement("li");
+      const changed =
+        file.modified_ms === null
+          ? "Date unknown"
+          : `Changed ${dateFormat.format(new Date(file.modified_ms))}`;
+      for (const [className, text] of [
+        ["file-name", file.name],
+        ["file-folder", file.folder],
+        ["file-details", `${changed}, ${formatSize(file.size_bytes)}`],
+      ]) {
+        const line = document.createElement("span");
+        line.className = className;
+        line.textContent = text;
+        item.append(line);
+      }
+      return item;
+    }),
+  );
+}
+
+function describeResults({ files, total, timed_out, unreadable_folders, unavailable }) {
+  const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+  const notes = [];
+  if (total === 0) {
+    notes.push("No files matched.");
+  } else if (files.length < total) {
+    notes.push(`Showing the newest ${files.length} of ${count(total, "file")}.`);
+  } else {
+    notes.push(`${count(total, "file")} found, newest first.`);
+  }
+  if (timed_out) {
+    notes.push("The search stopped after 30 seconds, so some files may be missing.");
+  }
+  if (unreadable_folders > 0) {
+    notes.push(`${count(unreadable_folders, "folder")} couldn't be read.`);
+  }
+  if (unavailable.length > 0) {
+    notes.push(`Not searched, because it's missing or has moved: ${unavailable.join(", ")}.`);
+  }
+  return notes.join(" ");
+}
+
+async function search() {
+  searching = true;
+  updateSearchButton();
+  setStatus("Searching…");
+  try {
+    const results = await invoke("search_files", { filters: readFilters() });
+    showResults(results);
+    setStatus(describeResults(results));
+  } catch (error) {
+    resultsSection.hidden = true;
+    setStatus(String(error), true);
+  } finally {
+    searching = false;
+    updateSearchButton();
+  }
 }
 
 // Paths are always added with textContent, never as HTML, so an oddly named
@@ -76,12 +183,10 @@ async function removeFolder(path) {
 }
 
 addButton.addEventListener("click", addFolder);
-input.addEventListener("input", updateSearchButton);
+form.addEventListener("input", updateSearchButton);
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!searchButton.disabled) {
-    setStatus("Search isn't built yet. It arrives in the next stage.");
-  }
+  if (!searchButton.disabled) search();
 });
 
 invoke("list_folders")
