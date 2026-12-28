@@ -12,10 +12,15 @@
       {
         "label": "main",
         "title": "macbar",
-        "width": 820,
-        "height": 600,
-        "minWidth": 420,
-        "minHeight": 360
+        "width": 440,
+        "height": 56,
+        "visible": false,
+        "decorations": false,
+        "resizable": false,
+        "maximizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false
       }
     ],
     "security": {
@@ -24,6 +29,9 @@
   },
   "bundle": {
     "active": false,
-    "icon": ["icons/icon.ico", "icons/icon.png"]
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
   }
 }

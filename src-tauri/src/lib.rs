@@ -1,17 +1,20 @@
+mod corner;
 mod folders;
 mod model;
 mod requests;
 mod search;
 mod storage;
 
+use corner::CornerWindow;
 use folders::{AddOutcome, FolderStore, FolderView};
 use model::{ModelManager, ModelView};
 use search::{Filters, Limits, SearchResults};
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 const SEARCH_LIMITS: Limits = Limits {
     max_results: 200,
@@ -147,15 +150,84 @@ async fn read_request(
     .map_err(|_| "Reading the request stopped unexpectedly. Try again.".to_string())?
 }
 
+const HOTKEY_NAME: &str = "Ctrl+Shift+Space";
+
+fn hotkey() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space)
+}
+
+#[derive(Serialize)]
+struct HotkeyStatus {
+    keys: &'static str,
+    works: bool,
+}
+
+#[tauri::command]
+fn hotkey_status(app: AppHandle) -> HotkeyStatus {
+    HotkeyStatus {
+        keys: HOTKEY_NAME,
+        works: app.global_shortcut().is_registered(hotkey()),
+    }
+}
+
+/// The page only says how tall its content is. Rust limits it and picks the
+/// position.
+#[tauri::command]
+fn set_window_height(height: f64, window: WebviewWindow) -> Result<(), String> {
+    corner::set_height(&window, height)
+}
+
+#[tauri::command]
+fn hide_window(window: WebviewWindow) -> Result<(), String> {
+    window
+        .hide()
+        .map_err(|e| format!("The window couldn't be hidden: {e}"))
+}
+
+/// Needed because the window has no title bar or taskbar button.
+#[tauri::command]
+fn quit(app: AppHandle) {
+    app.exit(0);
+}
+
+fn with_main_window(app: &AppHandle, action: impl Fn(&WebviewWindow) -> Result<(), String>) {
+    if let Some(window) = app.get_webview_window("main")
+        && let Err(e) = action(&window)
+    {
+        eprintln!("{e}");
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
+        // Must come first. Opening macbar again shows the copy already running.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            with_main_window(app, corner::show);
+        }))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if *shortcut == hotkey() && event.state() == ShortcutState::Pressed {
+                        with_main_window(app, corner::toggle);
+                    }
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
+        .manage(CornerWindow::default())
         .setup(|app| {
             let config = app.path().app_config_dir()?;
             app.manage(FolderStore::load(config.join("folders.json")));
             let models = ModelManager::load(config.join("settings.json"));
             models.start();
             app.manage(models);
+
+            // Another program may own the hotkey. The app still works, and
+            // settings says so.
+            if let Err(e) = app.global_shortcut().register(hotkey()) {
+                eprintln!("The hotkey couldn't be set: {e}");
+            }
+            with_main_window(app.handle(), corner::show);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -165,8 +237,18 @@ pub fn run() {
             search_files,
             model_status,
             choose_model,
-            read_request
+            read_request,
+            hotkey_status,
+            set_window_height,
+            hide_window,
+            quit
         ])
+        .on_window_event(|window, event| {
+            // Keep to the corner if the display scaling changes.
+            if let WindowEvent::ScaleFactorChanged { .. } = event {
+                with_main_window(window.app_handle(), corner::dock);
+            }
+        })
         .run(tauri::generate_context!())
         .expect("macbar could not start");
 }

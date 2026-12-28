@@ -9,6 +9,10 @@ fn main() {
         "model_status",
         "choose_model",
         "read_request",
+        "hotkey_status",
+        "set_window_height",
+        "hide_window",
+        "quit",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to run the Tauri build script");

@@ -109,8 +109,12 @@ The hash should be
 npm run dev
 ```
 
-Add a folder, then choose the model file under **AI model**. To try a different
-model, choose another `.gguf` file.
+macbar opens as a small bar in the bottom-right corner. Open settings with the
+button on the right, add a folder, then choose the model file under **AI model**.
+To try a different model, choose another `.gguf` file.
+
+**Ctrl+Shift+Space** shows or hides macbar from any app. Escape closes the panel,
+then hides the window. To close macbar completely, use **Quit macbar** in settings.
 
 ## Tests
 

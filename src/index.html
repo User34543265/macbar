@@ -8,84 +8,109 @@
     <script src="main.js" defer></script>
   </head>
   <body>
-    <main>
-      <h1>macbar</h1>
+    <form id="bar" role="search">
+      <input
+        id="request"
+        type="text"
+        maxlength="500"
+        autocomplete="off"
+        spellcheck="false"
+        aria-label="Ask macbar"
+        placeholder="Ask macbar to find files"
+      />
+      <button id="request-button" class="icon" type="submit" aria-label="Search" title="Search">
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <circle cx="8.5" cy="8.5" r="5" />
+          <path d="M12.5 12.5 17 17" />
+        </svg>
+      </button>
+      <button
+        id="settings-button"
+        class="icon"
+        type="button"
+        aria-label="Settings"
+        aria-expanded="false"
+        title="Settings"
+      >
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M3 6h8M15 6h2M3 14h2M9 14h8" />
+          <circle cx="13" cy="6" r="2" />
+          <circle cx="7" cy="14" r="2" />
+        </svg>
+      </button>
+    </form>
 
-      <form id="request-form" role="search">
-        <label for="request">What are you looking for?</label>
-        <div class="search-row">
-          <input
-            id="request"
-            type="search"
-            maxlength="500"
-            autocomplete="off"
-            placeholder="PDFs about taxes from last month"
-          />
-          <button id="request-button" class="primary" type="submit" disabled>Search</button>
-        </div>
-        <p id="request-hint" hidden></p>
-      </form>
+    <div id="panel" hidden>
+      <div id="panel-content">
+        <section id="answer" aria-label="Answer" hidden>
+          <p id="status" role="status"></p>
 
-      <form id="filter-form">
-        <fieldset>
-          <legend>Filters</legend>
-          <div class="half">
-            <label for="words">Words in the name</label>
-            <input id="words" type="text" maxlength="200" autocomplete="off" />
-          </div>
-          <div class="half">
-            <label for="types">File types</label>
-            <input id="types" type="text" maxlength="200" autocomplete="off" placeholder="pdf, docx" />
-          </div>
-          <div>
-            <label for="after">Changed from</label>
-            <input id="after" type="date" min="1970-01-01" max="2999-12-31" />
-          </div>
-          <div>
-            <label for="before">Changed up to</label>
-            <input id="before" type="date" min="1970-01-01" max="2999-12-31" />
-          </div>
-          <div>
-            <label for="min-size">Smallest size (MB)</label>
-            <input id="min-size" type="number" min="0" max="1000000" step="any" />
-          </div>
-          <div>
-            <label for="max-size">Largest size (MB)</label>
-            <input id="max-size" type="number" min="0" max="1000000" step="any" />
-          </div>
-        </fieldset>
-        <div class="filter-actions">
-          <button id="filter-button" type="submit" disabled>Search with these filters</button>
-          <button id="clear-button" type="button" disabled>Clear</button>
-        </div>
-      </form>
+          <details id="filters">
+            <summary>Filters<span id="filter-summary"></span></summary>
+            <form id="filter-form">
+              <div>
+                <label for="words">Words in the name</label>
+                <input id="words" type="text" maxlength="200" autocomplete="off" />
+              </div>
+              <div>
+                <label for="types">File types</label>
+                <input
+                  id="types"
+                  type="text"
+                  maxlength="200"
+                  autocomplete="off"
+                  placeholder="pdf, docx"
+                />
+              </div>
+              <div>
+                <label for="after">Changed from</label>
+                <input id="after" type="date" min="1970-01-01" max="2999-12-31" />
+              </div>
+              <div>
+                <label for="before">Changed up to</label>
+                <input id="before" type="date" min="1970-01-01" max="2999-12-31" />
+              </div>
+              <div>
+                <label for="min-size">Smallest size (MB)</label>
+                <input id="min-size" type="number" min="0" max="1000000" step="any" />
+              </div>
+              <div>
+                <label for="max-size">Largest size (MB)</label>
+                <input id="max-size" type="number" min="0" max="1000000" step="any" />
+              </div>
+              <div class="actions">
+                <button id="filter-button" type="submit" disabled>Search with these filters</button>
+                <button id="clear-button" type="button" disabled>Clear</button>
+              </div>
+            </form>
+          </details>
 
-      <p id="status" role="status"></p>
+          <ul id="result-list" aria-label="Files found"></ul>
+        </section>
 
-      <section id="results" aria-labelledby="results-heading" hidden>
-        <h2 id="results-heading">Results</h2>
-        <ul id="result-list"></ul>
-      </section>
+        <section id="settings" aria-label="Settings" hidden>
+          <p id="settings-status" role="status"></p>
 
-      <section aria-labelledby="folders-heading">
-        <div class="section-head">
-          <h2 id="folders-heading">Folders to search</h2>
-          <button id="add-folder" type="button">Add folder</button>
-        </div>
-        <p id="no-folders" hidden>
-          No folders chosen, so nothing will be searched. Add one to get started.
-        </p>
-        <ul id="folder-list"></ul>
-      </section>
+          <div class="section-head">
+            <h2>Folders macbar can use</h2>
+            <button id="add-folder" type="button">Add folder</button>
+          </div>
+          <p id="no-folders" class="muted" hidden>None yet, so nothing will be searched.</p>
+          <ul id="folder-list"></ul>
 
-      <section aria-labelledby="model-heading">
-        <div class="section-head">
-          <h2 id="model-heading">AI model</h2>
-          <button id="choose-model" type="button">Choose model</button>
-        </div>
-        <p id="model-name" hidden></p>
-        <p id="model-status" role="status"></p>
-      </section>
-    </main>
+          <div class="section-head">
+            <h2>AI model</h2>
+            <button id="choose-model" type="button">Choose model</button>
+          </div>
+          <p id="model-name" hidden></p>
+          <p id="model-status" class="muted" role="status"></p>
+
+          <div class="section-head">
+            <p id="hotkey" class="muted"></p>
+            <button id="quit" type="button">Quit macbar</button>
+          </div>
+        </section>
+      </div>
+    </div>
   </body>
 </html>

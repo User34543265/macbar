@@ -1,6 +1,20 @@
 {
   "identifier": "default",
   "description": "The only commands the main window may call",
-  "windows": ["main"],
-  "permissions": ["allow-list-folders", "allow-add-folder", "allow-remove-folder", "allow-search-files", "allow-model-status", "allow-choose-model", "allow-read-request"]
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-list-folders",
+    "allow-add-folder",
+    "allow-remove-folder",
+    "allow-search-files",
+    "allow-model-status",
+    "allow-choose-model",
+    "allow-read-request",
+    "allow-hotkey-status",
+    "allow-set-window-height",
+    "allow-hide-window",
+    "allow-quit"
+  ]
 }

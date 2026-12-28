@@ -60,6 +60,15 @@ Check SHA-256 checksums after downloading either one.
   improvements. Main weakness: it can still drop a topic word from short requests,
   such as "budget spreadsheet".
 
+## Window
+
+- A frameless bar docked bottom-right, always on top, and hidden from the taskbar
+  and Alt+Tab. `src-tauri/src/corner.rs` decides its size and position; the page
+  only reports how tall its content is.
+- It shows only the bar until there is an answer, settings or an approval to show,
+  and closes the panel after 45 seconds without activity.
+- Hotkey: Ctrl+Shift+Space. Only one copy of macbar runs at a time.
+
 ## Safety rules
 
 These are requirements. Do not weaken them to make a feature easier.
@@ -101,4 +110,6 @@ chosen folders.
 ## Roadmap
 
 1. Search bar and find-files. Read-only. Needs an approved plan first.
-2. Later: file changes, always with preview and approval.
+2. Organize files, always with preview and approval. Built one piece at a time:
+   corner window and hotkey (done), preview and approve, then move, rename, create
+   folder, and undo from an action log. Never overwrite a file.

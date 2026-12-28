@@ -1,9 +1,16 @@
 const { invoke } = window.__TAURI__.core;
 
-const requestForm = document.querySelector("#request-form");
+const bar = document.querySelector("#bar");
 const requestInput = document.querySelector("#request");
 const requestButton = document.querySelector("#request-button");
-const requestHint = document.querySelector("#request-hint");
+const settingsButton = document.querySelector("#settings-button");
+const panel = document.querySelector("#panel");
+const panelContent = document.querySelector("#panel-content");
+const answerView = document.querySelector("#answer");
+const settingsView = document.querySelector("#settings");
+const settingsStatus = document.querySelector("#settings-status");
+const filterDetails = document.querySelector("#filters");
+const filterSummary = document.querySelector("#filter-summary");
 const filterForm = document.querySelector("#filter-form");
 const filterButton = document.querySelector("#filter-button");
 const clearButton = document.querySelector("#clear-button");
@@ -18,12 +25,16 @@ const afterInput = document.querySelector("#after");
 const beforeInput = document.querySelector("#before");
 const minSizeInput = document.querySelector("#min-size");
 const maxSizeInput = document.querySelector("#max-size");
-const resultsSection = document.querySelector("#results");
 const resultList = document.querySelector("#result-list");
 
 const modelButton = document.querySelector("#choose-model");
 const modelName = document.querySelector("#model-name");
 const modelStatus = document.querySelector("#model-status");
+const hotkeyLine = document.querySelector("#hotkey");
+const quitButton = document.querySelector("#quit");
+
+// The panel closes by itself after this long without any activity.
+const IDLE_MS = 45_000;
 
 const BYTES_PER_MB = 1024 * 1024;
 const dateFormat = new Intl.DateTimeFormat(undefined, {
@@ -34,10 +45,48 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
 let folderCount = 0;
 let modelState = "starting";
 let searching = false;
+let dialogOpen = false;
 
-function setStatus(message, isError = false) {
-  statusLine.textContent = message;
-  statusLine.classList.toggle("error", isError);
+// The window is only the bar until there's something to show.
+function showView(view) {
+  answerView.hidden = view !== answerView;
+  settingsView.hidden = view !== settingsView;
+  panel.hidden = view === null;
+  panel.scrollTop = 0;
+  settingsButton.setAttribute("aria-expanded", String(view === settingsView));
+  if (view !== settingsView) setStatus(settingsStatus, "");
+  fitWindow();
+  restartIdleTimer();
+}
+
+let sentHeight = 0;
+
+// Tells Rust how tall the content is. Rust sets the limits and the position.
+function fitWindow() {
+  const border = 1;
+  const height =
+    bar.offsetHeight + (panel.hidden ? 0 : panelContent.offsetHeight + border);
+  if (height === sentHeight) return;
+  sentHeight = height;
+  invoke("set_window_height", { height }).catch(console.error);
+}
+
+let idleTimer = 0;
+
+function restartIdleTimer() {
+  clearTimeout(idleTimer);
+  if (!panel.hidden) idleTimer = setTimeout(closeIfIdle, IDLE_MS);
+}
+
+function closeIfIdle() {
+  const inUse = searching || dialogOpen || document.documentElement.matches(":hover");
+  if (inUse) restartIdleTimer();
+  else showView(null);
+}
+
+function setStatus(line, message, isError = false) {
+  line.textContent = message;
+  line.classList.toggle("error", isError);
 }
 
 function updateButtons() {
@@ -47,13 +96,21 @@ function updateButtons() {
   const canSearch = !searching && folderCount > 0;
   filterButton.disabled = !canSearch || !hasFilter;
   clearButton.disabled = searching || !hasFilter;
-  requestButton.disabled =
-    !canSearch || modelState !== "ready" || requestInput.value.trim() === "";
-  requestHint.hidden = modelState === "ready";
-  requestHint.textContent =
-    modelState === "starting"
-      ? "The AI model is starting. You can use the filters now."
-      : "Plain-English search needs an AI model. Choose one below, or use the filters.";
+  requestButton.disabled = searching || requestInput.value.trim() === "";
+  requestInput.placeholder =
+    folderCount === 0 ? "Add a folder in settings to start" : "Ask macbar to find files";
+  filterSummary.textContent = summarizeFilters();
+}
+
+function summarizeFilters() {
+  const parts = [wordsInput.value.trim(), typesInput.value.trim()];
+  if (afterInput.value || beforeInput.value) {
+    parts.push(`${afterInput.value || "any date"} to ${beforeInput.value || "now"}`);
+  }
+  if (minSizeInput.value) parts.push(`over ${minSizeInput.value} MB`);
+  if (maxSizeInput.value) parts.push(`under ${maxSizeInput.value} MB`);
+  const text = parts.filter(Boolean).join(", ");
+  return text === "" ? "" : `: ${text}`;
 }
 
 function toBytes(field) {
@@ -93,7 +150,6 @@ function formatSize(bytes) {
 }
 
 function showResults({ files }) {
-  resultsSection.hidden = files.length === 0;
   resultList.replaceChildren(
     ...files.map((file) => {
       const item = document.createElement("li");
@@ -143,21 +199,60 @@ function describeResults({ files, total, timed_out, unreadable_folders, unavaila
 async function search(request = null) {
   searching = true;
   updateButtons();
+  resultList.replaceChildren();
+  showView(answerView);
   try {
     if (request !== null) {
-      setStatus("Reading your request…");
+      filterDetails.hidden = true;
+      filterDetails.open = false;
+      setStatus(statusLine, "Reading your request…");
       showFilters(await invoke("read_request", { request }));
     }
-    setStatus("Searching…");
+    setStatus(statusLine, "Searching…");
     const results = await invoke("search_files", { filters: readFilters() });
     showResults(results);
-    setStatus(describeResults(results));
+    setStatus(statusLine, describeResults(results));
   } catch (error) {
-    resultsSection.hidden = true;
-    setStatus(String(error), true);
+    setStatus(statusLine, String(error), true);
   } finally {
     searching = false;
+    filterDetails.hidden = false;
     updateButtons();
+    restartIdleTimer();
+  }
+}
+
+// Explains what's missing if a request can't be answered yet.
+function ask() {
+  if (folderCount === 0) {
+    showView(settingsView);
+    setStatus(settingsStatus, "Add a folder first. macbar only looks in folders you choose.");
+  } else if (modelState === "ready") {
+    search(requestInput.value);
+  } else {
+    resultList.replaceChildren();
+    filterDetails.hidden = false;
+    filterDetails.open = true;
+    showView(answerView);
+    setStatus(
+      statusLine,
+      modelState === "starting"
+        ? "The AI model is still starting. Try again in a few seconds, or use the filters."
+        : "Plain-English requests need the AI model. Check it in settings, or use the filters.",
+    );
+  }
+}
+
+// Windows dialogs open on top, so don't close the panel behind them.
+async function withDialog(button, action) {
+  dialogOpen = true;
+  button.disabled = true;
+  try {
+    await action();
+  } finally {
+    dialogOpen = false;
+    button.disabled = false;
+    restartIdleTimer();
   }
 }
 
@@ -194,26 +289,23 @@ function showFolders(folders) {
 }
 
 async function addFolder() {
-  addButton.disabled = true;
   try {
     // Rust opens the picker, so this page never supplies a path.
     const result = await invoke("add_folder");
     showFolders(result.folders);
-    setStatus(result.message);
+    setStatus(settingsStatus, result.message);
   } catch (error) {
-    setStatus(String(error), true);
-  } finally {
-    addButton.disabled = false;
+    setStatus(settingsStatus, String(error), true);
   }
 }
 
 async function removeFolder(path) {
   try {
     showFolders(await invoke("remove_folder", { path }));
-    setStatus("Folder removed from the search list. Its files are untouched.");
+    setStatus(settingsStatus, "Folder removed from the list. Its files are untouched.");
     addButton.focus();
   } catch (error) {
-    setStatus(String(error), true);
+    setStatus(settingsStatus, String(error), true);
   }
 }
 
@@ -240,45 +332,44 @@ function showModelError(error) {
   modelStatus.classList.add("error");
 }
 
-let choosingModel = false;
-
 async function chooseModel() {
-  choosingModel = true;
-  modelButton.disabled = true;
   try {
     showModel(await invoke("choose_model"));
+    setStatus(settingsStatus, "");
   } catch (error) {
-    showModelError(error);
-    // Leave the message up for a moment before normal updates resume.
-    await new Promise((resolve) => setTimeout(resolve, 6000));
-  } finally {
-    choosingModel = false;
-    modelButton.disabled = false;
+    setStatus(settingsStatus, String(error), true);
   }
 }
 
 async function watchModel() {
   try {
-    const view = await invoke("model_status");
-    if (!choosingModel) showModel(view);
+    showModel(await invoke("model_status"));
   } catch (error) {
-    if (!choosingModel) showModelError(error);
+    showModelError(error);
   }
   setTimeout(watchModel, 1000);
 }
 
-modelButton.addEventListener("click", chooseModel);
-addButton.addEventListener("click", addFolder);
-requestForm.addEventListener("input", updateButtons);
+modelButton.addEventListener("click", () => withDialog(modelButton, chooseModel));
+addButton.addEventListener("click", () => withDialog(addButton, addFolder));
+quitButton.addEventListener("click", () => invoke("quit"));
+settingsButton.addEventListener("click", () =>
+  showView(settingsView.hidden ? settingsView : null),
+);
+bar.addEventListener("input", () => {
+  updateButtons();
+  // Clearing the bar means you're done with the answer.
+  if (requestInput.value === "" && !answerView.hidden && !searching) showView(null);
+});
 filterForm.addEventListener("input", updateButtons);
 clearButton.addEventListener("click", () => {
   filterForm.reset();
   updateButtons();
   wordsInput.focus();
 });
-requestForm.addEventListener("submit", (event) => {
+bar.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!requestButton.disabled) search(requestInput.value);
+  if (!requestButton.disabled) ask();
 });
 filterForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -288,9 +379,43 @@ filterForm.addEventListener("submit", (event) => {
 invoke("list_folders")
   .then(({ folders, warning }) => {
     showFolders(folders);
-    if (warning) setStatus(warning, true);
+    if (warning) {
+      showView(settingsView);
+      setStatus(settingsStatus, warning, true);
+    }
   })
-  .catch((error) => setStatus(String(error), true));
+  .catch((error) => {
+    showView(settingsView);
+    setStatus(settingsStatus, String(error), true);
+  });
+
+invoke("hotkey_status")
+  .then(({ keys, works }) => {
+    hotkeyLine.textContent = works
+      ? `${keys} shows or hides macbar.`
+      : `${keys} is already used by another program, so it won't open macbar.`;
+  })
+  .catch(console.error);
+
+// Escape closes the panel first, then hides the window.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (panel.hidden) {
+    invoke("hide_window").catch(console.error);
+  } else {
+    showView(null);
+    requestInput.focus();
+  }
+});
+for (const type of ["pointermove", "pointerdown", "keydown", "wheel"]) {
+  document.addEventListener(type, restartIdleTimer, { passive: true });
+}
+// When the hotkey brings the window back, be ready to type.
+window.addEventListener("focus", () => {
+  if (settingsView.hidden) requestInput.focus();
+  restartIdleTimer();
+});
+new ResizeObserver(fitWindow).observe(panelContent);
 
 watchModel();
 requestInput.focus();
