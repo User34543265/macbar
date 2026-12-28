@@ -55,9 +55,10 @@ Check SHA-256 checksums after downloading either one.
   `npm test -- -- --ignored`
 - Plain-English accuracy: `src-tauri/eval/practice.json` is for improving the
   instructions. `final.json` is for the reported score, so never tune against it;
-  write new requests if it has been used that way. First run, December 2026:
-  14 of 20 exactly right with Qwen3-4B. Main weakness: it can drop the topic from
-  short requests such as "insurance PDFs".
+  write new requests if it has been used that way. Scores with Qwen3-4B in
+  December 2026, each on 20 requests not used for tuning: 14, then 17 after
+  improvements. Main weakness: it can still drop a topic word from short requests,
+  such as "budget spreadsheet".
 
 ## Safety rules
 

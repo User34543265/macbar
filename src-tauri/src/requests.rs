@@ -7,6 +7,7 @@
 use crate::search::{Filters, parse_date};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use time::{Date, Duration, Month, OffsetDateTime};
 
 const MAX_REQUEST_CHARS: usize = 500;
@@ -45,15 +46,16 @@ const FILLER_WORDS: &[&str] = &[
 
 const INSTRUCTIONS: &str = "You turn a request to find files into search filters. Reply with JSON only.
 
-name_words: topic words from the request that should be in the file name. Copy them from the request. Leave out words about type, date or size, and filler such as my, find, files. Often empty.
+name_words: topic words from the request that should be in the file name. Copy them from the request. Leave out words about type, date or size, and filler such as my, find, files. Keep every topic word, even in a short request: in \"garden PDFs\" the topic is garden.
 types: the file types the request says: pdf, word, text, spreadsheet, presentation, photo, video or audio. For any other type give its file ending, such as zip. Never guess a type from the topic. Empty if no type was mentioned.
 when: when the file was changed. Use any_time unless the request mentions a time.
-- last_n_days also needs days.
+- last_week is the previous calendar week. last_n_days is for a number of days, and also needs days.
 - month also needs month (1 to 12), and year only if the request gives one.
 - year also needs year. Use it whenever the request gives a year and no month.
 - between also needs from, to, or both, as YYYY-MM-DD. For since or after, give only from. For before or older than, give only to.
 min_size: only for bigger than, larger than or over a size.
-max_size: only for smaller than, less than or under a size.";
+max_size: only for smaller than, less than or under a size.
+For a size range, give min_size and max_size. That is a size, not a time, so when stays any_time.";
 
 /// Worked examples, shown to the model as earlier turns of the conversation.
 /// None of them are in the eval files.
@@ -65,6 +67,26 @@ const EXAMPLES: &[(&str, &str)] = &[
     (
         "electricity bill",
         r#"{"name_words":["electricity","bill"],"types":[],"when":"any_time"}"#,
+    ),
+    (
+        "garden PDFs",
+        r#"{"name_words":["garden"],"types":["pdf"],"when":"any_time"}"#,
+    ),
+    (
+        "old map photocopy",
+        r#"{"name_words":["map","photocopy"],"types":[],"when":"any_time"}"#,
+    ),
+    (
+        "reference letter in PDF",
+        r#"{"name_words":["reference","letter"],"types":["pdf"],"when":"any_time"}"#,
+    ),
+    (
+        "songs between 3 MB and 8 MB",
+        r#"{"name_words":[],"types":["audio"],"when":"any_time","min_size":"3 MB","max_size":"8 MB"}"#,
+    ),
+    (
+        "sketches from last week",
+        r#"{"name_words":["sketches"],"types":[],"when":"last_week"}"#,
     ),
     (
         "contract for the garage from 2021",
@@ -196,9 +218,43 @@ pub fn today() -> Result<Date, String> {
         .map_err(|_| "Your PC's date couldn't be read.".to_string())
 }
 
-/// File endings for each type of file. Anything not listed is treated as a file
-/// ending itself, such as zip.
-fn endings(file_type: &str) -> Vec<String> {
+/// File endings that can be asked for by name, besides those in `endings`.
+const OTHER_ENDINGS: &[&str] = &[
+    "7z", "ai", "apk", "bat", "bmp", "c", "cpp", "cs", "css", "db", "dll", "epub", "exe", "go",
+    "gguf", "html", "ico", "ini", "ipynb", "iso", "java", "js", "json", "log", "msi", "odt", "ogg",
+    "otf", "ps1", "psd", "py", "rar", "raw", "rs", "rtf", "sh", "sql", "srt", "svg", "tar", "tif",
+    "tiff", "toml", "ts", "ttf", "webm", "xml", "yaml", "yml", "zip",
+];
+
+/// Words that nearly always mean a type of file, even if the model picks none.
+const CLEAR_TYPE_WORDS: &[&str] = &[
+    "image",
+    "music",
+    "pdf",
+    "photo",
+    "picture",
+    "powerpoint",
+    "spreadsheet",
+    "video",
+];
+
+const MONTH_NAMES: &[&str] = &[
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+
+/// File endings for a type of file, or None if it isn't a type we know.
+fn endings(file_type: &str, request: &str) -> Option<Vec<String>> {
     let endings: &[&str] = match file_type {
         "word" => &["docx", "doc"],
         "text" => &["txt", "md"],
@@ -209,9 +265,20 @@ fn endings(file_type: &str) -> Vec<String> {
         "audio" | "music" => &["mp3", "wav", "m4a", "flac", "wma"],
         "python" => &["py"],
         "javascript" => &["js"],
-        other => return vec![other.trim_start_matches('.').to_string()],
+        other => {
+            let ending = other.trim_start_matches('.');
+            let known = OTHER_ENDINGS.contains(&ending)
+                || ["word", "text", "spreadsheet", "presentation", "photo", "video", "audio"]
+                    .iter()
+                    .filter_map(|t| endings(t, request))
+                    .any(|list| list.iter().any(|e| e == ending))
+                || ending == "pdf"
+                // Unusual endings count if the request writes them with a dot.
+                || request.contains(&format!(".{ending}"));
+            return known.then(|| vec![ending.to_string()]);
+        }
     };
-    endings.iter().map(|e| e.to_string()).collect()
+    Some(endings.iter().map(|e| e.to_string()).collect())
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -250,37 +317,56 @@ struct Answer {
 /// Converts the model's answer into filters, which are checked again by
 /// `Filters::validate` before any search.
 pub fn to_filters(answer: &str, request: &str, today: Date) -> Result<Filters, String> {
-    let answer: Answer = serde_json::from_str(answer)
+    let mut answer: Answer = serde_json::from_str(answer)
         .map_err(|_| "The model gave an answer macbar can't use. Try rewording.".to_string())?;
     let request = request.to_lowercase();
+    if let Some(when) = stated_time(&request) {
+        answer.when = when;
+    }
     let (from, to) = date_range(&answer, today)?;
+    let (min_size, max_size) =
+        stated_sizes(answer.min_size.take(), answer.max_size.take(), &request);
+
+    let mut extensions: Vec<String> = Vec::new();
+    let mut possible_words: Vec<String> = answer.name_words.clone();
+    for file_type in &answer.types {
+        let file_type = file_type.trim().to_lowercase();
+        match endings(&file_type, &request) {
+            Some(endings) => extensions.extend(endings),
+            // Not a type, so it is probably part of the topic, as in "passport scan".
+            None => possible_words.push(file_type),
+        }
+    }
+    if extensions.is_empty() {
+        // The model sometimes lists "photos" as a topic and picks no type.
+        for word in answer.name_words.iter().map(|w| w.to_lowercase()) {
+            let word = singular(&word);
+            if CLEAR_TYPE_WORDS.contains(&word) && request.contains(word) {
+                extensions.extend(endings(word, &request).unwrap_or_default());
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    extensions.retain(|e| seen.insert(e.clone()));
 
     let mut name_words: Vec<String> = Vec::new();
-    for word in answer.name_words.iter().flat_map(|w| w.split_whitespace()) {
+    for word in possible_words.iter().flat_map(|w| w.split_whitespace()) {
         let word = word.to_lowercase();
-        // Skip words the model made up.
+        // Skip filler, and words the model made up.
         if FILLER_WORDS.contains(&word.as_str()) || !request.contains(&word) {
             continue;
         }
+        // "November" in "taxes from November" is the date, not part of a name.
+        if matches!(answer.when, When::Month) && MONTH_NAMES.contains(&word.as_str()) {
+            continue;
+        }
         let word = singular(&word).to_string();
-        if !name_words.contains(&word) {
+        // "photos" in "photos over 5 MB" is the type, not part of a name.
+        let is_type = !extensions.is_empty()
+            && (TYPE_WORDS.contains(&word.as_str()) || extensions.contains(&word));
+        if !is_type && !name_words.contains(&word) {
             name_words.push(word);
         }
-    }
-
-    let mut extensions: Vec<String> = Vec::new();
-    for extension in answer
-        .types
-        .iter()
-        .flat_map(|t| endings(&t.trim().to_lowercase()))
-    {
-        if !extensions.contains(&extension) {
-            extensions.push(extension);
-        }
-    }
-    // "photos" in "photos over 5 MB" is the type, not part of a file's name.
-    if !extensions.is_empty() {
-        name_words.retain(|w| !TYPE_WORDS.contains(&w.as_str()) && !extensions.contains(w));
     }
 
     Ok(Filters {
@@ -288,8 +374,8 @@ pub fn to_filters(answer: &str, request: &str, today: Date) -> Result<Filters, S
         extensions,
         modified_after: from.map(|d| d.to_string()),
         modified_before: to.map(|d| d.to_string()),
-        min_size_bytes: mentioned_size(answer.min_size.as_deref(), &request)?,
-        max_size_bytes: mentioned_size(answer.max_size.as_deref(), &request)?,
+        min_size_bytes: mentioned_size(min_size.as_deref(), &request)?,
+        max_size_bytes: mentioned_size(max_size.as_deref(), &request)?,
     })
 }
 
@@ -310,6 +396,59 @@ fn singular(word: &str) -> &str {
         stem
     } else {
         word
+    }
+}
+
+/// Times that are written out plainly don't need the model's opinion.
+fn stated_time(request: &str) -> Option<When> {
+    let words: Vec<&str> = request
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    // "since last week" and similar are ranges, so leave those to the model.
+    if [
+        "since", "before", "after", "until", "older", "newer", "between",
+    ]
+    .iter()
+    .any(|w| words.contains(w))
+    {
+        return None;
+    }
+    let text = format!(" {} ", words.join(" "));
+    let mut found = [
+        (" today ", When::Today),
+        (" yesterday ", When::Yesterday),
+        (" this week ", When::ThisWeek),
+        (" last week ", When::LastWeek),
+        (" this month ", When::ThisMonth),
+        (" last month ", When::LastMonth),
+        (" this year ", When::ThisYear),
+        (" last year ", When::LastYear),
+    ]
+    .into_iter()
+    .filter(|(phrase, _)| text.contains(phrase));
+    let first = found.next()?.1;
+    // With two different times, let the model decide.
+    found.next().is_none().then_some(first)
+}
+
+/// Puts a single size on the right side, since "over" and "under" are clear.
+fn stated_sizes(
+    min: Option<String>,
+    max: Option<String>,
+    request: &str,
+) -> (Option<String>, Option<String>) {
+    let has = |list: &[&str]| {
+        request
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| list.contains(&w))
+    };
+    let over = has(&["over", "above", "bigger", "larger", "more", "least"]);
+    let under = has(&["under", "below", "smaller", "less", "most"]);
+    match (min, max) {
+        (None, Some(size)) if over && !under => (Some(size), None),
+        (Some(size), None) if under && !over => (None, Some(size)),
+        unchanged => unchanged,
     }
 }
 
@@ -353,7 +492,13 @@ fn date_range(answer: &Answer, today: Date) -> Result<(Option<Date>, Option<Date
             let from = answer.from.as_deref().map(parse_date).transpose()?;
             let to = answer.to.as_deref().map(parse_date).transpose()?;
             if from.is_none() && to.is_none() {
-                return Err(unclear());
+                // "between 2 MB and 10 MB" is about size, not time.
+                let has_size = answer.min_size.is_some() || answer.max_size.is_some();
+                return if has_size {
+                    Ok((None, None))
+                } else {
+                    Err(unclear())
+                };
             }
             return Ok((from, to));
         }
@@ -504,24 +649,101 @@ pub mod tests {
     fn type_words_are_dropped_only_with_a_type() {
         let words = |types| {
             let answer =
-                format!(r#"{{"name_words":["photos","beach"],"types":{types},"when":"any_time"}}"#);
-            to_filters(&answer, "beach photos", test_day())
+                format!(r#"{{"name_words":["slides","beach"],"types":{types},"when":"any_time"}}"#);
+            to_filters(&answer, "beach slides", test_day())
                 .unwrap()
                 .name_words
         };
-        assert_eq!(words(r#"["photo"]"#), ["beach"]);
-        assert_eq!(words("[]"), ["photo", "beach"]);
+        assert_eq!(words(r#"["presentation"]"#), ["beach"]);
+        assert_eq!(words("[]"), ["slide", "beach"]);
     }
 
     #[test]
     fn other_types_are_file_endings_and_still_get_checked() {
-        let filters = |t| {
+        let filters = |t: &str, request| {
             let answer = format!(r#"{{"name_words":[],"types":["{t}"],"when":"any_time"}}"#);
-            to_filters(&answer, "", test_day()).unwrap()
+            to_filters(&answer, request, test_day()).unwrap()
         };
-        assert_eq!(filters(".ZIP").extensions, ["zip"]);
-        assert!(filters("zip").validate().is_ok());
-        assert!(filters("../exe").validate().is_err());
+        assert_eq!(filters(".ZIP", "").extensions, ["zip"]);
+        assert_eq!(filters("jpg", "").extensions, ["jpg"]);
+        assert_eq!(filters("blend", "my .blend files").extensions, ["blend"]);
+        assert!(filters("zip", "").validate().is_ok());
+        assert!(filters("/exe", "open ./exe").validate().is_err());
+    }
+
+    #[test]
+    fn an_unknown_type_becomes_a_topic_word() {
+        let answer = r#"{"name_words":["passport"],"types":["scan","invented"],"when":"any_time"}"#;
+        let filters = to_filters(answer, "passport scan", test_day()).unwrap();
+        assert_eq!(filters.name_words, ["passport", "scan"]);
+        assert!(filters.extensions.is_empty());
+    }
+
+    #[test]
+    fn months_are_dates_only_when_used_as_dates() {
+        let words = |when| {
+            let answer = format!(r#"{{"name_words":["november"],"types":[],{when}}}"#);
+            to_filters(&answer, "november", test_day())
+                .unwrap()
+                .name_words
+        };
+        assert!(words(r#""when":"month","month":11"#).is_empty());
+        assert_eq!(words(r#""when":"any_time""#), ["november"]);
+    }
+
+    #[test]
+    fn a_size_range_is_not_a_date_range() {
+        let answer =
+            r#"{"name_words":[],"types":[],"when":"between","min_size":"2 MB","max_size":"10 MB"}"#;
+        let filters = to_filters(answer, "between 2 MB and 10 MB", test_day()).unwrap();
+        assert!(filters.modified_after.is_none() && filters.modified_before.is_none());
+        assert_eq!(filters.min_size_bytes, Some(2 * 1024 * 1024));
+    }
+
+    #[test]
+    fn plainly_stated_times_win() {
+        let after = |request| {
+            let answer = r#"{"name_words":[],"types":[],"when":"last_week"}"#;
+            to_filters(answer, request, test_day())
+                .unwrap()
+                .modified_after
+                .unwrap()
+        };
+        assert_eq!(after("files from This Week"), "2026-12-28");
+        assert_eq!(after("changed yesterday."), "2026-12-27");
+        // Not clear enough, so the model's choice stands.
+        for request in ["since last month", "today or yesterday", "usa today"] {
+            let expected = if request == "usa today" {
+                "2026-12-28"
+            } else {
+                "2026-12-21"
+            };
+            assert_eq!(after(request), expected, "{request}");
+        }
+    }
+
+    #[test]
+    fn over_and_under_decide_the_side() {
+        let sizes = |field: &str, request| {
+            let answer =
+                format!(r#"{{"name_words":[],"types":[],"when":"any_time","{field}":"5 MB"}}"#);
+            let filters = to_filters(&answer, request, test_day()).unwrap();
+            (
+                filters.min_size_bytes.is_some(),
+                filters.max_size_bytes.is_some(),
+            )
+        };
+        assert_eq!(sizes("max_size", "larger than 5 MB"), (true, false));
+        assert_eq!(sizes("min_size", "under 5 MB"), (false, true));
+        assert_eq!(sizes("min_size", "around 5 MB"), (true, false));
+    }
+
+    #[test]
+    fn a_clear_type_word_sets_the_type() {
+        let answer = r#"{"name_words":["photos","wedding"],"types":[],"when":"any_time"}"#;
+        let filters = to_filters(answer, "wedding photos", test_day()).unwrap();
+        assert_eq!(filters.name_words, ["wedding"]);
+        assert!(filters.extensions.contains(&"jpg".to_string()));
     }
 
     #[test]
@@ -583,7 +805,7 @@ pub mod tests {
 
     impl Sample {
         fn expected(&self) -> Filters {
-            let kinds = self.kinds.iter().flat_map(|k| endings(k));
+            let kinds = self.kinds.iter().flat_map(|k| endings(k, "").unwrap());
             Filters {
                 name_words: self.words.clone(),
                 extensions: kinds.chain(self.extensions.clone()).collect(),
