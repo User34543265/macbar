@@ -1,0 +1,132 @@
+# macbar
+
+Find files on your PC by describing them in plain English. The AI model runs
+entirely on your own computer, so your requests and file names never leave it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png">
+  <img src="docs/search-light.png" width="700" alt="macbar with the request 'PDFs about taxes from last month'. The filters are filled in with the word tax, the type pdf and the dates of November 2026, and two matching files are listed.">
+</picture>
+
+macbar is a Windows on Arm desktop app built with [Tauri](https://tauri.app)
+(Rust, HTML, CSS and JavaScript) and [llama.cpp](https://github.com/ggml-org/llama.cpp).
+
+## How it works
+
+1. You type a request, such as "PDFs about taxes from last month".
+2. A small local model, [Qwen3-4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF),
+   turns it into search filters: words, file type, dates and size.
+3. Rust works out the exact dates and sizes, and checks every filter.
+4. Rust searches the folders you chose and shows the newest matches.
+
+The filters stay on screen, so you can see how your request was understood and
+change anything that's wrong. They also work on their own, without a model.
+
+## Safety
+
+A language model can be wrong, or be talked into things, so macbar doesn't rely
+on it to behave. The Rust code sets the limits:
+
+- **It can only fill in search filters.** There is no shell or code tool.
+- **It can't choose where to look.** The filters have no folder field, and only
+  folders picked in the Windows dialog are searched.
+- **It never sees your files.** Results go from Rust to the screen.
+- **Nothing can be changed or deleted.** macbar only reads names, dates and
+  sizes, and writes only its own settings and app data.
+- **Searches can't leave your folders.** Links are never followed, and each
+  result's real location is checked. Tests cover `..`, similarly named folders
+  and Windows junctions.
+- **The model is private to the app.** Its server accepts connections only from
+  this PC, needs a random key, and is ended by Windows if macbar crashes.
+
+## Results
+
+Measured on a Snapdragon X Plus laptop with 16 GB of memory.
+
+**Accuracy.** A request counts as correct only if every filter is exactly right.
+Each score uses 20 requests that weren't used for tuning.
+
+| Version | Correct |
+| --- | --- |
+| First | 14 of 20 |
+| Current | 17 of 20 |
+
+All three current misses dropped a topic word. For example, "budget
+spreadsheet" searched for every spreadsheet. The requests are in
+[`src-tauri/eval`](src-tauri/eval).
+
+**CPU or GPU.** Median of 8 requests, in the slower of two runs:
+
+| | CPU | Adreno GPU (OpenCL) |
+| --- | --- | --- |
+| Each request | 1.7 s | 1.6 s |
+| Loading the model | 10.4 s | 37.4 s |
+| Loading it again | 3.0 s | 7.8 s |
+
+The GPU saved about a tenth of a second per request but took longer to load, so
+macbar uses the CPU.
+
+## Run it
+
+You need a Windows on Arm PC with about 5 GB of free memory, and the ARM64
+versions of [Git](https://git-scm.com), [Rust](https://rustup.rs),
+[Node.js](https://nodejs.org) and the
+[Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+(the C++ workload, with the ARM64 tools and a Windows 11 SDK).
+
+**1. Get the code**
+
+```powershell
+git clone https://github.com/User34543265/macbar.git
+cd macbar
+npm ci
+```
+
+**2. Download llama.cpp** (15 MB)
+
+```powershell
+curl.exe -L --create-dirs -o llama.cpp\cpu.zip https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-cpu-arm64.zip
+Get-FileHash llama.cpp\cpu.zip
+Expand-Archive llama.cpp\cpu.zip llama.cpp\b13368
+```
+
+The hash should be
+`657C75770F99E64AD1BE8714244AF0889E68FA77CB12FC080867E497286C7598`.
+
+**3. Download the model** (2.5 GB)
+
+```powershell
+curl.exe -L --create-dirs -o models\Qwen3-4B-Q4_K_M.gguf https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf
+Get-FileHash models\Qwen3-4B-Q4_K_M.gguf
+```
+
+The hash should be
+`7485FE6F11AF29433BC51CAB58009521F205840F5B4AE3A32FA7F92E8534FDF5`.
+
+**4. Start macbar**
+
+```powershell
+npm run dev
+```
+
+Add a folder, then choose the model file under **AI model**. To try a different
+model, choose another `.gguf` file.
+
+## Tests
+
+```powershell
+npm test
+```
+
+To score the real model on the 20 requests as well:
+
+```powershell
+$env:MACBAR_TEST_MODEL = "$PWD\models\Qwen3-4B-Q4_K_M.gguf"
+npm test -- -- --ignored --nocapture real_model_final_score
+```
+
+## Limits
+
+- It searches file names, types, dates and sizes, not the text inside files.
+- It runs only on Windows on Arm, and there is no installer yet.
+- Requests in languages other than English haven't been tested.

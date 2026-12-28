@@ -27,13 +27,13 @@ résumé project, so keep the code and docs clear and tidy.
 
 ### CPU, GPU or NPU
 
-Checked against the llama.cpp docs in December 2026. The GPU and NPU have not been
-tested on this machine.
+Measured on this machine in December 2026, except the NPU, which is from the
+llama.cpp docs.
 
 | Option | Status | Decision |
 | --- | --- | --- |
-| CPU | Works: 2 to 4 seconds per request with 6 threads | In use |
-| Adreno GPU (OpenCL) | Supported; ready-made `win-opencl-adreno-arm64` download | Try next, and measure against CPU |
+| CPU | 1.7 seconds per request with 6 threads, plugged in (2 to 4 on battery) | In use |
+| Adreno GPU (OpenCL) | Works with `win-opencl-adreno-arm64`: 1.6 seconds per request, slower to load | Not worth it with this model; measure again for bigger ones |
 | Hexagon NPU | Needs a custom build, Windows test-signing mode, and possibly Secure Boot off | Do not use for now: it weakens Windows security |
 
 The app must always work on CPU alone.
