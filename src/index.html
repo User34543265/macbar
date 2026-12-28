@@ -43,7 +43,10 @@
     <div id="panel" hidden>
       <div id="panel-content">
         <section id="answer" aria-label="Answer" hidden>
-          <p id="status" role="status"></p>
+          <div class="section-head">
+            <p id="status" role="status"></p>
+            <button id="undo-button" type="button" hidden>Undo</button>
+          </div>
 
           <details id="filters">
             <summary>Filters<span id="filter-summary"></span></summary>
@@ -118,6 +121,11 @@
           </div>
           <p id="model-name" hidden></p>
           <p id="model-status" class="muted" role="status"></p>
+
+          <div class="section-head">
+            <h2>Last move or rename</h2>
+            <button id="undo-last" type="button">Undo</button>
+          </div>
 
           <div class="section-head">
             <p id="hotkey" class="muted"></p>

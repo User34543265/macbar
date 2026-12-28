@@ -237,14 +237,20 @@ fn copied_from(request: &str, text: &str) -> Option<String> {
         return None;
     }
     let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
-    (0..=request.len() - wanted.len()).find_map(|start| {
-        let end = start + wanted.len();
-        let found = &request[start..end];
-        let whole_words = (start == 0 || !request[start - 1].is_alphanumeric())
-            && request.get(end).is_none_or(|c| !c.is_alphanumeric());
-        (whole_words && found.iter().zip(&wanted).all(|(a, b)| same(*a, *b)))
-            .then(|| found.iter().collect())
-    })
+    let matches: Vec<&[char]> = (0..=request.len() - wanted.len())
+        .filter_map(|start| {
+            let end = start + wanted.len();
+            let found = &request[start..end];
+            let whole_words = (start == 0 || !request[start - 1].is_alphanumeric())
+                && request.get(end).is_none_or(|c| !c.is_alphanumeric());
+            (whole_words && found.iter().zip(&wanted).all(|(a, b)| same(*a, *b))).then_some(found)
+        })
+        .collect();
+    // In "rename notes.txt to Notes", the capital N picks the second one.
+    let exact = matches.iter().find(|found| ***found == *wanted);
+    exact
+        .or(matches.first())
+        .map(|found| found.iter().collect())
 }
 
 /// Drops any words that aren't in the request.
@@ -332,6 +338,9 @@ pub mod tests {
             None
         );
         assert_eq!(copied_from("put it in “ÉTÉ”", "été"), Some("ÉTÉ".into()));
+        let request = "rename notes.txt to Notes";
+        assert_eq!(copied_from(request, "Notes"), Some("Notes".into()));
+        assert_eq!(copied_from(request, "NOTES"), Some("notes".into()));
         assert_eq!(copied_from("", "x"), None);
         assert_eq!(copied_from("x", ""), None);
     }

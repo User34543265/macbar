@@ -1,7 +1,7 @@
 # macbar
 
 A Windows desktop app: type a plain-English request into a search bar, and an
-AI model running locally on the PC finds matching files. This is a public
+AI model running locally on the PC finds or organizes matching files. This is a public
 résumé project, so keep the code and docs clear and tidy.
 
 ## Target machine: Windows on Arm (ARM64) only
@@ -81,6 +81,8 @@ Check SHA-256 checksums after downloading either one.
   with `MoveFileExW` and no flags, which can't replace a file.
 - `action_log.rs` writes `actions.jsonl` in the app's settings folder: one line
   before each step and one after. If it can't be written, nothing is changed.
+- `undo.rs` plans an undo from the log, newest change first, and it needs approval
+  too. It never removes folders, because that would be deleting.
 - `clippy.toml` bans delete, rename and copy calls outside tests. Run
   `cargo clippy` in `src-tauri` before committing.
 - If the model drops a word that describes the files, Rust puts it back or refuses,
@@ -129,6 +131,5 @@ chosen folders.
 ## Roadmap
 
 1. Search bar and find-files. Read-only. Needs an approved plan first.
-2. Organize files, always with preview and approval. Built one piece at a time:
-   corner window and hotkey (done), preview and approve (done), move with an action
-   log (done), then rename, create folder, and undo. Never overwrite a file.
+2. Organize files, always with preview and approval. Done:
+   move, rename, create folder, and undo from the action log. Never overwrite a file.

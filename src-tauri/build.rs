@@ -11,6 +11,7 @@ fn main() {
         "read_request",
         "approve_plan",
         "cancel_plan",
+        "plan_undo",
         "hotkey_status",
         "set_window_height",
         "hide_window",

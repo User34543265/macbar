@@ -3,7 +3,7 @@
   "private": true,
   "license": "MIT",
   "version": "0.1.0",
-  "description": "Find files on Windows on Arm from plain-English requests, using a local AI model",
+  "description": "Find and organize files on Windows on Arm from plain-English requests, using a local AI model",
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",

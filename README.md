@@ -1,41 +1,58 @@
 # macbar
 
-Find files on your PC by describing them in plain English. The AI model runs
+Find and organize files on your PC by asking in plain English. The AI model runs
 entirely on your own computer, so your requests and file names never leave it.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png">
-  <img src="docs/search-light.png" width="700" alt="macbar with the request 'PDFs about taxes from last month'. The filters are filled in with the word tax, the type pdf and the dates of November 2026, and two matching files are listed.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/organize-dark.png">
+  <img src="docs/organize-light.png" width="440" alt="macbar with the request 'move invoices into Billing'. It lists a new folder and two files to move, with Cancel and Approve buttons and the note 'Nothing changes until you approve'.">
 </picture>
 
 macbar is a Windows on Arm desktop app built with [Tauri](https://tauri.app)
 (Rust, HTML, CSS and JavaScript) and [llama.cpp](https://github.com/ggml-org/llama.cpp).
+It's a small bar in the corner of the screen that a hotkey shows or hides.
+
+## What you can ask
+
+- **Find:** "PDFs about taxes from last month"
+- **Move:** "move invoices into Billing"
+- **Rename:** "rename the IMG photos to Lake Trip"
+- **Create a folder:** "create a folder called Receipts"
+- **Undo:** "undo" puts back the last move or rename
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png">
+  <img src="docs/search-light.png" width="440" alt="macbar with the request 'PDFs about taxes from last month'. It shows the filters it used and two matching files.">
+</picture>
 
 ## How it works
 
-1. You type a request, such as "PDFs about taxes from last month".
-2. A small local model, [Qwen3-4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF),
-   turns it into search filters: words, file type, dates and size.
-3. Rust works out the exact dates and sizes, and checks every filter.
-4. Rust searches the folders you chose and shows the newest matches.
-
-The filters stay on screen, so you can see how your request was understood and
-change anything that's wrong. They also work on their own, without a model.
+1. A small local model, [Qwen3-4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF),
+   turns your request into a short form: what to do, which files, and any names
+   you gave.
+2. Rust checks the form, works out exact dates and sizes, and searches the folders
+   you chose.
+3. For a search, you see the newest matches and the filters used, which you can
+   change. The filters also work on their own, without a model.
+4. To organize, Rust builds the exact list of changes. Nothing happens until you
+   approve it, and each step is logged so it can be undone.
 
 ## Safety
 
 A language model can be wrong, or be talked into things, so macbar doesn't rely
 on it to behave. The Rust code sets the limits:
 
-- **It can only fill in search filters.** There is no shell or code tool.
-- **It can't choose where to look.** The filters have no folder field, and only
-  folders picked in the Windows dialog are searched.
+- **It can only fill in a form.** There is no shell or code tool, and it never
+  writes a path. Folder and file names must be words from your request.
+- **It can't choose where to look.** Only folders picked in the Windows dialog are
+  searched or changed.
 - **It never sees your files.** Results go from Rust to the screen.
-- **Nothing changes without approval.** macbar can move files into a folder, but
-  only after you approve the exact list. Rust checks everything again first, and
+- **Nothing changes without approval.** You approve the exact list of moves,
+  renames and new folders first. Undo works the same way. Rust checks everything again first, and
   logs each step before doing it.
-- **Nothing can be deleted or replaced.** There is no delete code, and a move fails
-  if the name is already taken. It never reads what is inside your files.
+- **Nothing can be deleted or replaced.** There is no delete code, and a move
+  or rename fails if the name is already taken. For the same reason, undo leaves
+  new folders in place. It never reads what is inside your files.
 - **Searches can't leave your folders.** Links are never followed, and each
   result's real location is checked. Tests cover `..`, similarly named folders
   and Windows junctions.
@@ -46,7 +63,7 @@ on it to behave. The Rust code sets the limits:
 
 Measured on a Snapdragon X Plus laptop with 16 GB of memory.
 
-**Accuracy.** A request counts as correct only if every filter is exactly right.
+**Finding files.** A request counts as correct only if every filter is exactly right.
 Each score uses 20 requests that weren't used for tuning.
 
 | Version | Correct |
@@ -57,6 +74,9 @@ Each score uses 20 requests that weren't used for tuning.
 All three current misses dropped a topic word. For example, "budget
 spreadsheet" searched for every spreadsheet. The requests are in
 [`src-tauri/eval`](src-tauri/eval).
+
+**Organizing.** A separate set of 20 requests scored 20 of 20. All of these
+requests were written for this project, so other people's wording may do worse.
 
 **CPU or GPU.** Median of 8 requests, in the slower of two runs:
 
@@ -135,6 +155,8 @@ npm test -- -- --ignored --nocapture real_model_final_score
 ## Limits
 
 - It searches file names, types, dates and sizes, not the text inside files.
+- One plan can change up to 200 files, and can't combine requests such as "photos
+  and invoices".
 - It runs only on Windows on Arm, and there is no installer yet.
 - Requests in languages other than English haven't been tested.
 

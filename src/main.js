@@ -26,6 +26,8 @@ const addButton = document.querySelector("#add-folder");
 const folderList = document.querySelector("#folder-list");
 const noFolders = document.querySelector("#no-folders");
 const statusLine = document.querySelector("#status");
+const undoButton = document.querySelector("#undo-button");
+const undoLastButton = document.querySelector("#undo-last");
 
 const typesInput = document.querySelector("#types");
 const afterInput = document.querySelector("#after");
@@ -224,8 +226,9 @@ async function approvePlan() {
   searching = true;
   updateButtons();
   try {
-    const { message, problems } = await invoke("approve_plan", { id });
+    const { message, problems, can_undo } = await invoke("approve_plan", { id });
     showMessage(message, problems.length > 0);
+    undoButton.hidden = !can_undo;
     resultList.replaceChildren(...problems.map(problemItem));
   } catch (error) {
     showMessage(String(error), true);
@@ -237,12 +240,27 @@ async function approvePlan() {
   }
 }
 
+// Shows what undoing would change. Nothing happens until that's approved too.
+async function undoLast() {
+  if (searching) return;
+  try {
+    showPlan(await invoke("plan_undo"));
+  } catch (error) {
+    showMessage(String(error), true);
+  }
+}
+
 function showMessage(message, isError = false) {
-  resultList.replaceChildren();
+  clearAnswer();
   filterDetails.hidden = true;
   showView(answerView);
   setStatus(statusLine, message, isError);
   requestInput.focus();
+}
+
+function clearAnswer() {
+  resultList.replaceChildren();
+  undoButton.hidden = true;
 }
 
 function showResults({ files }) {
@@ -290,7 +308,7 @@ function describeResults({ files, total, timed_out, unreadable_folders, unavaila
 async function search(request = null) {
   searching = true;
   updateButtons();
-  resultList.replaceChildren();
+  clearAnswer();
   showView(answerView);
   try {
     if (request !== null) {
@@ -321,13 +339,15 @@ async function search(request = null) {
 // Explains what's missing if a request can't be answered yet.
 function ask() {
   if (searching) return;
-  if (folderCount === 0) {
+  if (/^\s*undo\b/i.test(requestInput.value)) {
+    undoLast();
+  } else if (folderCount === 0) {
     showView(settingsView);
     setStatus(settingsStatus, "Add a folder first. macbar only looks in folders you choose.");
   } else if (modelState === "ready") {
     search(requestInput.value);
   } else {
-    resultList.replaceChildren();
+    clearAnswer();
     filterDetails.hidden = false;
     filterDetails.open = true;
     showView(answerView);
@@ -450,6 +470,8 @@ async function watchModel() {
 modelButton.addEventListener("click", () => withDialog(modelButton, chooseModel));
 addButton.addEventListener("click", () => withDialog(addButton, addFolder));
 approveButton.addEventListener("click", approvePlan);
+undoButton.addEventListener("click", undoLast);
+undoLastButton.addEventListener("click", undoLast);
 cancelButton.addEventListener("click", () => {
   showView(null);
   requestInput.focus();

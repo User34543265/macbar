@@ -11,6 +11,7 @@ mod plan;
 mod requests;
 mod search;
 mod storage;
+mod undo;
 
 use action_log::ActionLog;
 use apply::Outcome;
@@ -223,19 +224,28 @@ async fn approve_plan(
     log: State<'_, Arc<ActionLog>>,
 ) -> Result<Outcome, String> {
     let plan = plans.approve(id)?;
-    if !plan.moves_files() {
-        return Ok(Outcome {
-            message: "Approved, but this version can only move files. Nothing was touched."
-                .to_string(),
-            problems: Vec::new(),
-        });
-    }
     let (roots, log) = (store.roots(), Arc::clone(&log));
     tauri::async_runtime::spawn_blocking(move || apply::apply(&plan, &roots, &log))
         .await
         .map_err(|_| {
-            "macbar stopped unexpectedly. Check the action log to see what was moved.".to_string()
+            "macbar stopped unexpectedly. Check the action log to see what changed.".to_string()
         })?
+}
+
+/// Plans to undo the last change. It waits for approval like any other plan.
+#[tauri::command]
+async fn plan_undo(
+    plans: State<'_, PlanStore>,
+    store: State<'_, FolderStore>,
+    log: State<'_, Arc<ActionLog>>,
+) -> Result<PlanView, String> {
+    plans.cancel();
+    let (roots, log) = (store.roots(), Arc::clone(&log));
+    let work = move || undo::plan_undo(&log.read()?, &roots);
+    let plan = tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| "macbar couldn't work out what to undo. Try again.".to_string())??;
+    Ok(plans.propose(plan))
 }
 
 #[tauri::command]
@@ -333,6 +343,7 @@ pub fn run() {
             model_status,
             approve_plan,
             cancel_plan,
+            plan_undo,
             choose_model,
             read_request,
             hotkey_status,

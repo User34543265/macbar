@@ -4,14 +4,14 @@
 //! to. It stays on this PC, in macbar's settings folder.
 
 use crate::plan::Step;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use time::OffsetDateTime;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     Started,
@@ -26,9 +26,23 @@ struct Entry<'a> {
     /// Local time, for people reading the log.
     time: String,
     title: &'a str,
+    /// For an undo, the batch it reverses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    undoes: Option<i64>,
     #[serde(flatten)]
     event: Event,
     step: &'a Step,
+}
+
+/// An entry read back from the log.
+#[derive(Debug, Deserialize)]
+pub struct Record {
+    pub batch: i64,
+    pub title: String,
+    pub undoes: Option<i64>,
+    #[serde(flatten)]
+    pub event: Event,
+    pub step: Step,
 }
 
 pub struct ActionLog {
@@ -43,6 +57,7 @@ pub struct Batch<'a> {
     file: File,
     id: MutexGuard<'a, i64>,
     title: &'a str,
+    undoes: Option<i64>,
 }
 
 impl ActionLog {
@@ -53,24 +68,52 @@ impl ActionLog {
         }
     }
 
-    pub fn begin<'a>(&'a self, title: &'a str) -> Result<Batch<'a>, String> {
+    /// Every entry, oldest first. A line cut short by a crash is skipped.
+    pub fn read(&self) -> Result<Vec<Record>, String> {
+        match fs::read(&self.path) {
+            Ok(bytes) => Ok(bytes
+                .split(|b| *b == b'\n')
+                .filter_map(|line| serde_json::from_slice(line).ok())
+                .collect()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(format!("The action log can't be read: {e}")),
+        }
+    }
+
+    pub fn begin<'a>(&'a self, title: &'a str, undoes: Option<i64>) -> Result<Batch<'a>, String> {
         let mut id = self
             .last_batch
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let now = OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
-        *id = (*id + 1).max(i64::try_from(now).unwrap_or(0));
+        // Higher than any earlier number, even if the PC's clock went back.
+        let used = self
+            .read()
+            .map_err(|e| format!("Nothing was changed. {e}"))?;
+        let highest = used.iter().map(|r| r.batch).max().unwrap_or(0).max(*id);
+        *id = highest
+            .saturating_add(1)
+            .max(i64::try_from(now).unwrap_or(0));
         let error =
             |e: std::io::Error| format!("Nothing was changed: the action log can't be opened: {e}");
         if let Some(folder) = self.path.parent() {
             fs::create_dir_all(folder).map_err(error)?;
         }
-        let file = OpenOptions::new()
+        let cut_short = fs::read(&self.path).is_ok_and(|b| b.last().is_some_and(|c| *c != b'\n'));
+        let mut file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)
             .map_err(error)?;
-        Ok(Batch { file, id, title })
+        if cut_short {
+            file.write_all(b"\n").map_err(error)?;
+        }
+        Ok(Batch {
+            file,
+            id,
+            title,
+            undoes,
+        })
     }
 }
 
@@ -88,6 +131,7 @@ impl Batch<'_> {
                 now.second()
             ),
             title: self.title,
+            undoes: self.undoes,
             event,
             step,
         };

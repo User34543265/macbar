@@ -3,7 +3,7 @@
 
 use crate::action_log::{ActionLog, Event};
 use crate::folders::display_path;
-use crate::plan::{Plan, Skipped, Step, file_name, is_taken};
+use crate::plan::{Plan, Skipped, Step, file_name, is_free_for, is_taken};
 use serde::Serialize;
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -19,6 +19,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 pub struct Outcome {
     pub message: String,
     pub problems: Vec<Skipped>,
+    /// True if there are file changes that undo can reverse.
+    pub can_undo: bool,
 }
 
 /// Runs every step of an approved plan. `roots` are the folders that are chosen
@@ -35,7 +37,7 @@ pub fn apply(plan: &Plan, roots: &[PathBuf], log: &ActionLog) -> Result<Outcome,
         })?;
     }
 
-    let mut batch = log.begin(&plan.title)?;
+    let mut batch = log.begin(&plan.title, plan.undoes)?;
     let (mut moved, mut problems) = (0, Vec::new());
     for step in &plan.steps {
         // The log is written first, so even a power cut can't hide a change.
@@ -58,7 +60,7 @@ pub fn apply(plan: &Plan, roots: &[PathBuf], log: &ActionLog) -> Result<Outcome,
             // Without its folder, nothing else in the plan can work.
             (Step::CreateFolder(path), Err(why)) => {
                 return Err(format!(
-                    "Nothing was moved. The folder {} couldn't be created: {why}.",
+                    "Nothing was changed. The folder {} couldn't be created: {why}.",
                     display_path(path)
                 ));
             }
@@ -68,19 +70,36 @@ pub fn apply(plan: &Plan, roots: &[PathBuf], log: &ActionLog) -> Result<Outcome,
         }
     }
 
-    let total = moved + problems.len();
+    Ok(Outcome {
+        message: describe(plan, moved, problems.len()),
+        can_undo: moved > 0 && plan.undoes.is_none(),
+        problems,
+    })
+}
+
+fn describe(plan: &Plan, changed: usize, failed: usize) -> String {
+    let total = changed + failed;
     let files = if total == 1 { "file" } else { "files" };
-    let message = if problems.is_empty() {
-        format!("Done. Moved {moved} {files}.")
+    let verb = if plan.undoes.is_some() {
+        "Put back"
+    } else if plan.moves_files() {
+        "Moved"
     } else {
-        format!("Moved {moved} of {total} {files}. The rest stayed where they were.")
+        "Renamed"
     };
-    Ok(Outcome { message, problems })
+    if let [Step::CreateFolder(path)] = &plan.steps[..] {
+        return format!("Done. Created the folder {}.", file_name(path));
+    }
+    if failed == 0 {
+        format!("Done. {verb} {changed} {files}.")
+    } else {
+        format!("{verb} {changed} of {total} {files}. The rest weren't changed.")
+    }
 }
 
 fn stopped(moved: usize, error: &str) -> Result<Outcome, String> {
     Err(format!(
-        "Stopped after moving {moved}, because the action log couldn't be written: {error}"
+        "Stopped after changing {moved}, because the action log couldn't be written: {error}"
     ))
 }
 
@@ -114,14 +133,18 @@ fn check<'a>(step: &'a Step, roots: &[PathBuf], steps: &[Step]) -> Result<(), Pr
         Step::MoveFile { from, to } => {
             is_same_file(from, roots).map_err(|why| (from.as_path(), why))?;
             place(to)?;
-            free(to)
+            if is_free_for(from, to) {
+                Ok(())
+            } else {
+                Err((to, "already exists there".to_string()))
+            }
         }
     }
 }
 
 /// The path must lead exactly where it says, with no links on the way, and be
 /// inside a folder that is still chosen.
-fn is_real_and_chosen(path: &Path, roots: &[PathBuf]) -> Result<(), String> {
+pub fn is_real_and_chosen(path: &Path, roots: &[PathBuf]) -> Result<(), String> {
     match fs::canonicalize(path) {
         Err(_) => Err("can't be found any more".to_string()),
         Ok(real) if real != path => Err("now leads somewhere else".to_string()),
@@ -132,7 +155,7 @@ fn is_real_and_chosen(path: &Path, roots: &[PathBuf]) -> Result<(), String> {
     }
 }
 
-fn is_same_file(path: &Path, roots: &[PathBuf]) -> Result<(), String> {
+pub fn is_same_file(path: &Path, roots: &[PathBuf]) -> Result<(), String> {
     is_real_and_chosen(path, roots)?;
     let is_file = fs::symlink_metadata(path).is_ok_and(|m| m.is_file());
     is_file
@@ -244,6 +267,7 @@ mod tests {
                 title: "Test".into(),
                 steps,
                 skipped: Vec::new(),
+                undoes: None,
             }
         }
 
@@ -371,6 +395,7 @@ mod tests {
                 title: String::new(),
                 steps: vec![step],
                 skipped: Vec::new(),
+                undoes: None,
             };
             assert!(f.apply(&plan).is_err());
         }

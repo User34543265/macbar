@@ -6,7 +6,7 @@
 use crate::folders::display_path;
 use crate::organize::Task;
 use crate::search::{Limits, Query, find_files, find_folders};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::os::windows::fs::MetadataExt;
@@ -18,7 +18,7 @@ const MAX_NAME_CHARS: usize = 120;
 const PLAN_LIFETIME: Duration = Duration::from_secs(10 * 60);
 const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Step {
     CreateFolder(PathBuf),
@@ -40,6 +40,8 @@ pub struct Plan {
     pub title: String,
     pub steps: Vec<Step>,
     pub skipped: Vec<Skipped>,
+    /// For an undo, the batch in the action log that it reverses.
+    pub undoes: Option<i64>,
 }
 
 impl Plan {
@@ -160,6 +162,12 @@ pub fn is_taken(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
+/// True if the file can take this name without replacing anything. Changing only
+/// the capital letters is fine, because Windows sees that as the same file.
+pub fn is_free_for(from: &Path, to: &Path) -> bool {
+    !is_taken(to) || (from != to && fs::canonicalize(to).is_ok_and(|real| real == *from))
+}
+
 /// How the request's words for its files are turned into search filters.
 pub type ReadFiles<'a> = &'a dyn Fn(&str) -> Result<Query, String>;
 
@@ -186,6 +194,7 @@ impl Planner<'_> {
                     title: format!("Create the folder {folder}"),
                     steps: vec![Step::CreateFolder(path)],
                     skipped: Vec::new(),
+                    undoes: None,
                 })
             }
             Task::Move {
@@ -351,7 +360,11 @@ impl Changes {
             .map_or(true, |m| m.file_attributes() & HIDDEN_OR_SYSTEM != 0)
         {
             self.skip(&from, "it's a hidden or system file");
-        } else if !self.is_free(&to) {
+        } else if from == to {
+            self.skip(&from, "it already has that name");
+        } else if self.used.contains(&to.to_string_lossy().to_lowercase())
+            || !is_free_for(&from, &to)
+        {
             self.skip(&from, "a file with that name is already there");
         } else {
             self.used.insert(to.to_string_lossy().to_lowercase());
@@ -377,6 +390,7 @@ impl Changes {
             title: title(count_files(count)),
             steps: self.steps,
             skipped: self.skipped,
+            undoes: None,
         })
     }
 }
