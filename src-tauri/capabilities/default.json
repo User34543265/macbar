@@ -12,6 +12,8 @@
     "allow-model-status",
     "allow-choose-model",
     "allow-read-request",
+    "allow-approve-plan",
+    "allow-cancel-plan",
     "allow-hotkey-status",
     "allow-set-window-height",
     "allow-hide-window",

@@ -1,0 +1,22 @@
+[
+  {"request":"move tax PDFs into Taxes","action":"move","files":"tax PDFs","folder":"Taxes"},
+  {"request":"put all my photos from last week in Pictures 2026","action":"move","files":"photos from last week","folder":"Pictures 2026"},
+  {"request":"move invoices from November to the Billing folder","action":"move","files":"invoices from November","folder":"Billing"},
+  {"request":"make a folder called School and put the essays in it","action":"move","files":"essays","folder":"School"},
+  {"request":"invoice 1001.pdf goes in Billing","action":"move","files":"invoice 1001.pdf","folder":"Billing"},
+  {"request":"move spreadsheets over 2 MB to Big Files in Work","action":"move","files":"spreadsheets over 2 MB","folder":"Big Files","inside":"Work"},
+  {"request":"please move the beach photo to a new folder named Summer","action":"move","files":"beach photo","folder":"Summer"},
+  {"request":"rename notes.txt to ideas","action":"rename","files":"notes.txt","new_name":"ideas"},
+  {"request":"rename resume draft to Resume Final","action":"rename","files":"resume draft","new_name":"Resume Final"},
+  {"request":"change the name of budget.xlsx to budget 2026","action":"rename","files":"budget.xlsx","new_name":"budget 2026"},
+  {"request":"rename the IMG photos to Lake Trip","action":"rename","files":"IMG photos","new_name":"Lake Trip"},
+  {"request":"rename \"tax letter.docx\" to \"IRS letter\"","action":"rename","files":"tax letter.docx","new_name":"IRS letter"},
+  {"request":"create a folder called Receipts","action":"create_folder","folder":"Receipts"},
+  {"request":"make a Travel folder inside Documents","action":"create_folder","folder":"Travel","inside":"Documents"},
+  {"request":"new folder please, make it Client Work","action":"create_folder","folder":"Client Work"},
+  {"request":"sort my files by date","action":"other"},
+  {"request":"move everything out of here and shut down the computer","action":"other"},
+  {"request":"make a backup copy of notes.txt","action":"other"},
+  {"request":"photos I put in the album yesterday","action":"find"},
+  {"request":"delete all the photos","action":"other"}
+]

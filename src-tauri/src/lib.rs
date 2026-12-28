@@ -1,15 +1,20 @@
 mod corner;
 mod folders;
 mod model;
+mod organize;
+mod plan;
 mod requests;
 mod search;
 mod storage;
 
 use corner::CornerWindow;
 use folders::{AddOutcome, FolderStore, FolderView};
-use model::{ModelManager, ModelView};
-use search::{Filters, Limits, SearchResults};
+use model::{Client, ModelManager, ModelView};
+use organize::{Route, Task};
+use plan::{Plan, PlanStore, PlanView, Planner};
+use search::{Filters, Limits, Query, SearchResults};
 use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State, WebviewWindow, WindowEvent};
@@ -128,26 +133,90 @@ async fn choose_model(
     Ok(models.view())
 }
 
-/// Has the model turn a plain-English request into filters. It returns them for
-/// the user to see and change, and doesn't search by itself.
+/// What a request turned out to be. Neither kind changes any files.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Reply {
+    /// Filters for the user to see and change.
+    Search { filters: Filters },
+    /// Changes that wait for the user's approval.
+    Plan { plan: PlanView },
+}
+
+/// Has the model turn a few words into search filters.
+fn read_filters(client: &Client, words: &str) -> Result<Filters, String> {
+    let today = requests::today()?;
+    let answer = client.fill_in_filters(&requests::prepare(words, today)?)?;
+    let filters = requests::to_filters(&answer, words, today)?;
+    if filters == Filters::default() {
+        return Err(
+            "I couldn't tell which files you mean. Try naming a topic, file type or date."
+                .to_string(),
+        );
+    }
+    filters.clone().validate()?;
+    Ok(filters)
+}
+
+/// Reads a plain-English request. The result is only something to show: either
+/// filters to search with, or a plan to approve.
 #[tauri::command]
 async fn read_request(
     request: String,
     models: State<'_, Arc<ModelManager>>,
-) -> Result<Filters, String> {
+    store: State<'_, FolderStore>,
+    plans: State<'_, PlanStore>,
+) -> Result<Reply, String> {
+    // A new request replaces any plan still waiting for an answer.
+    plans.cancel();
     let client = models.client()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let today = requests::today()?;
-        let answer = client.fill_in_filters(&requests::prepare(&request, today)?)?;
-        let filters = requests::to_filters(&answer, &request, today)?;
-        if filters == Filters::default() {
-            return Err("I couldn't find anything to search for in that. Try naming a topic, file type or date.".to_string());
-        }
-        filters.clone().validate()?;
-        Ok(filters)
+    let roots = store.roots();
+    let work = move || read_reply(&client, &roots, &request);
+    let reply = tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| "Reading the request stopped unexpectedly. Try again.".to_string())??;
+    Ok(match reply {
+        Read::Search(filters) => Reply::Search { filters },
+        Read::Plan(plan) => Reply::Plan {
+            plan: plans.propose(plan),
+        },
     })
-    .await
-    .map_err(|_| "Reading the request stopped unexpectedly. Try again.".to_string())?
+}
+
+enum Read {
+    Search(Filters),
+    Plan(Plan),
+}
+
+fn read_reply(client: &Client, roots: &[PathBuf], request: &str) -> Result<Read, String> {
+    if organize::route(request)? == Route::Organize {
+        let answer = client.read_task(&format!("Request: {}", requests::check(request)?))?;
+        let task = organize::read_answer(&answer, request)?;
+        if task != Task::Find {
+            let planner = Planner {
+                roots,
+                limits: &SEARCH_LIMITS,
+            };
+            let read_files = |words: &str| -> Result<Query, String> {
+                requests::use_every_word(read_filters(client, words)?, words)?.validate()
+            };
+            return planner.plan(&task, &read_files).map(Read::Plan);
+        }
+    }
+    read_filters(client, request).map(Read::Search)
+}
+
+/// The Approve button. It sends only the id of the plan on screen, so the page
+/// can't change what was approved.
+#[tauri::command]
+fn approve_plan(id: u64, plans: State<'_, PlanStore>) -> Result<String, String> {
+    plans.approve(id)?;
+    Ok("Approved. This version doesn't change files yet, so nothing was touched.".to_string())
+}
+
+#[tauri::command]
+fn cancel_plan(plans: State<'_, PlanStore>) {
+    plans.cancel();
 }
 
 const HOTKEY_NAME: &str = "Ctrl+Shift+Space";
@@ -215,6 +284,7 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .manage(CornerWindow::default())
+        .manage(PlanStore::default())
         .setup(|app| {
             let config = app.path().app_config_dir()?;
             app.manage(FolderStore::load(config.join("folders.json")));
@@ -236,6 +306,8 @@ pub fn run() {
             remove_folder,
             search_files,
             model_status,
+            approve_plan,
+            cancel_plan,
             choose_model,
             read_request,
             hotkey_status,

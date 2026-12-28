@@ -7,6 +7,7 @@
   --muted: light-dark(#56625f, #a2afab);
   --border: light-dark(#d3dad8, #3e4745);
   --accent: light-dark(#1f5f5b, #8fd0c8);
+  --on-accent: light-dark(#ffffff, #10201e);
   --error: light-dark(#a3261c, #ffb0a6);
 }
 
@@ -30,6 +31,7 @@ body {
 }
 
 h2,
+h3,
 p {
   margin: 0;
   font-size: inherit;
@@ -102,6 +104,16 @@ button {
 
 button:hover:not(:disabled) {
   background: var(--hover);
+}
+
+button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
 }
 
 button:disabled {
@@ -178,11 +190,13 @@ label {
   gap: 8px;
 }
 
-#result-list {
+#result-list,
+#plan-steps {
   margin-top: 8px;
 }
 
-#result-list li {
+#result-list li,
+#plan-steps li {
   padding: 8px 0;
   border-top: 1px solid var(--border);
   overflow-wrap: anywhere;
@@ -193,11 +207,45 @@ label {
   font-weight: 600;
 }
 
+.new-name {
+  display: block;
+  color: var(--accent);
+}
+
 .file-folder,
 .file-details {
   display: block;
   color: var(--muted);
   font-size: 12px;
+}
+
+#plan-title {
+  outline: 0;
+  font-size: 15px;
+}
+
+#plan-skipped {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* Stays in view however long the list is. */
+#plan-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: -14px;
+  padding: 10px 0 14px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+#plan-actions p {
+  flex: 1;
 }
 
 .section-head {

@@ -4,8 +4,8 @@
 //! nothing outside this file decides how the server is started.
 
 use crate::folders::display_path;
-use crate::requests;
 use crate::storage;
+use crate::{organize, requests};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs::{self, File};
@@ -27,7 +27,8 @@ use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 const START_TIMEOUT: Duration = Duration::from_secs(120);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
-const CONTEXT_TOKENS: u32 = 4096;
+/// Shared by the two sets of instructions, half each.
+const CONTEXT_TOKENS: u32 = 6144;
 const MAX_ANSWER_TOKENS: u32 = 250;
 /// Six threads were as fast as ten on a 10-core Snapdragon X Plus, and leave
 /// room for other programs.
@@ -157,6 +158,12 @@ impl ModelManager {
                     Status::Failed { message }
                 }
             };
+            drop(inner);
+            // Searching works now. Load the organizing instructions too, so
+            // the first organizing request is just as quick.
+            if let Ok(client) = manager.client() {
+                let _ = client.read_task("Request: create a folder called Photos");
+            }
         });
     }
 
@@ -302,7 +309,9 @@ fn server_command(program: &Path, model: &Path, port: u16, key: &str) -> Command
         .args(["--port", &port.to_string()])
         .args(["--ctx-size", &CONTEXT_TOKENS.to_string()])
         .args(["--threads", &threads.to_string()])
-        .args(["--parallel", "1"])
+        // One slot for each set of instructions, so both stay loaded and
+        // switching between finding and organizing is quick.
+        .args(["--parallel", "2", "--no-kv-unified"])
         .args(["--cache-ram", "0"])
         .args(["--offline", "--no-ui", "--no-slots"])
         // Not an argument, because other programs can read those.
@@ -384,29 +393,42 @@ impl Client {
             }
             thread::sleep(Duration::from_millis(250));
         }
-        self.fill_in_filters("Request: photos").map(|_| ())
+        self.fill_in_filters("Request: photos")?;
+        Ok(())
     }
 
     /// Asks the model to fill in the search filters. llama.cpp only lets it
     /// write JSON in the shape of `answer_schema`.
     pub fn fill_in_filters(&self, request: &str) -> Result<String, String> {
-        self.complete(json!({
-            "messages": requests::conversation(request),
+        self.complete(
+            0,
+            requests::conversation(request),
+            requests::answer_schema(),
+        )
+    }
+
+    /// Asks the model what an organizing request wants. Its answer is only
+    /// words from the request, never a path.
+    pub fn read_task(&self, request: &str) -> Result<String, String> {
+        self.complete(
+            1,
+            organize::conversation(request),
+            organize::answer_schema(),
+        )
+    }
+
+    fn complete(&self, slot: u32, messages: Value, schema: Value) -> Result<String, String> {
+        let body = json!({
+            "messages": messages,
             "max_tokens": MAX_ANSWER_TOKENS,
             "temperature": 0,
+            "id_slot": slot,
             "chat_template_kwargs": { "enable_thinking": false },
             "response_format": {
                 "type": "json_schema",
-                "json_schema": {
-                    "name": "find_files",
-                    "strict": true,
-                    "schema": requests::answer_schema(),
-                },
+                "json_schema": { "name": "answer", "strict": true, "schema": schema },
             },
-        }))
-    }
-
-    fn complete(&self, body: Value) -> Result<String, String> {
+        });
         let error = |e: ureq::Error| format!("The model didn't answer: {e}");
         let reply: Value = self
             .agent
@@ -543,27 +565,53 @@ mod tests {
         assert!(client.fill_in_filters("Request: photos").is_err());
     }
 
-    fn score_with_real_model(samples: &str) -> (usize, usize) {
+    /// `score` is one of the two scoring functions.
+    fn with_real_model<T>(score: impl Fn(&Client) -> T) -> T {
         let model = std::env::var_os("MACBAR_TEST_MODEL").expect("set MACBAR_TEST_MODEL");
         let model = check_model_file(Path::new(&model)).unwrap();
         let mut server = Server::start(&find_server_program().unwrap(), &model).unwrap();
         let client = server.client();
         client.wait_until_ready(|| server.is_running()).unwrap();
-        requests::tests::score(samples, |request| client.fill_in_filters(request))
+        score(&client)
+    }
+
+    fn score_finding(samples: &str) -> (usize, usize) {
+        with_real_model(|c| requests::tests::score(samples, |r| c.fill_in_filters(r)))
+    }
+
+    fn score_organizing(samples: &str) -> (usize, usize) {
+        with_real_model(|c| organize::tests::score(samples, |r| c.read_task(r)))
+    }
+
+    #[test]
+    #[ignore = "needs a real model file"]
+    fn real_model_organize_practice_score() {
+        score_organizing(include_str!("../eval/organize-practice.json"));
+    }
+
+    /// Like the other final score: don't tune the instructions against it.
+    #[test]
+    #[ignore = "needs a real model file"]
+    fn real_model_organize_final_score() {
+        let (correct, total) = score_organizing(include_str!("../eval/organize-final.json"));
+        assert!(
+            correct * 10 >= total * 7,
+            "only {correct} of {total} correct"
+        );
     }
 
     /// The set to use while improving the instructions.
     #[test]
     #[ignore = "needs a real model file"]
     fn real_model_practice_score() {
-        score_with_real_model(include_str!("../eval/practice.json"));
+        score_finding(include_str!("../eval/practice.json"));
     }
 
     /// The set for the reported score. Don't tune the instructions against it.
     #[test]
     #[ignore = "needs a real model file"]
     fn real_model_final_score() {
-        let (correct, total) = score_with_real_model(include_str!("../eval/final.json"));
+        let (correct, total) = score_finding(include_str!("../eval/final.json"));
         assert!(
             correct * 10 >= total * 7,
             "only {correct} of {total} correct"

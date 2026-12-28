@@ -69,6 +69,18 @@ Check SHA-256 checksums after downloading either one.
   and closes the panel after 45 seconds without activity.
 - Hotkey: Ctrl+Shift+Space. Only one copy of macbar runs at a time.
 
+## Organizing files
+
+- `organize.rs` reads the request. The model gives an action and words copied from
+  the request, never a path. Rust drops any name that is not in the request.
+- `plan.rs` finds the real files, checks names and destinations, and builds the
+  exact list to approve. Only the plan's id comes back from the page. A plan works
+  once, lasts 10 minutes, and is cancelled by a new request.
+- If the model drops a word that describes the files, Rust puts it back or refuses,
+  so a plan never covers more than was asked for.
+- `eval/organize-practice.json` is for tuning and `organize-final.json` for the
+  reported score: 20 of 20 in December 2026.
+
 ## Safety rules
 
 These are requirements. Do not weaken them to make a feature easier.
@@ -111,5 +123,6 @@ chosen folders.
 
 1. Search bar and find-files. Read-only. Needs an approved plan first.
 2. Organize files, always with preview and approval. Built one piece at a time:
-   corner window and hotkey (done), preview and approve, then move, rename, create
-   folder, and undo from an action log. Never overwrite a file.
+   corner window and hotkey (done), preview and approve (done, but approving does
+   not change files yet), then move, rename, create folder, and undo from an
+   action log. Never overwrite a file.

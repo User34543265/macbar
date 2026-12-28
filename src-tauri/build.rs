@@ -9,6 +9,8 @@ fn main() {
         "model_status",
         "choose_model",
         "read_request",
+        "approve_plan",
+        "cancel_plan",
         "hotkey_status",
         "set_window_height",
         "hide_window",

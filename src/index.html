@@ -16,7 +16,7 @@
         autocomplete="off"
         spellcheck="false"
         aria-label="Ask macbar"
-        placeholder="Ask macbar to find files"
+        placeholder="Find or organize files"
       />
       <button id="request-button" class="icon" type="submit" aria-label="Search" title="Search">
         <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -86,6 +86,20 @@
           </details>
 
           <ul id="result-list" aria-label="Files found"></ul>
+        </section>
+
+        <section id="plan" aria-labelledby="plan-title" hidden>
+          <h2 id="plan-title" tabindex="-1"></h2>
+          <ul id="plan-steps" aria-label="Changes"></ul>
+          <div id="plan-skipped" hidden>
+            <h3>Left alone</h3>
+            <ul id="skipped-list"></ul>
+          </div>
+          <div id="plan-actions">
+            <p class="muted">Nothing changes until you approve.</p>
+            <button id="cancel-plan" type="button">Cancel</button>
+            <button id="approve-plan" class="primary" type="button">Approve</button>
+          </div>
         </section>
 
         <section id="settings" aria-label="Settings" hidden>

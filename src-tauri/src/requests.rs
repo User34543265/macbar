@@ -191,8 +191,8 @@ pub fn answer_schema() -> Value {
     })
 }
 
-/// Checks a request before it is sent, and adds today's date for the model.
-pub fn prepare(request: &str, today: Date) -> Result<String, String> {
+/// Checks a request before it is sent.
+pub fn check(request: &str) -> Result<String, String> {
     let request = request.trim();
     if request.is_empty() {
         return Err("Type what you're looking for.".to_string());
@@ -202,10 +202,16 @@ pub fn prepare(request: &str, today: Date) -> Result<String, String> {
             "Keep your request under {MAX_REQUEST_CHARS} characters."
         ));
     }
-    let request: String = request
+    let request = request
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
+    Ok(request)
+}
+
+/// Checks a request, and adds today's date for the model.
+pub fn prepare(request: &str, today: Date) -> Result<String, String> {
+    let request = check(request)?;
     Ok(format!(
         "Request: {request}\n(Date: {} {today})",
         today.weekday()
@@ -377,6 +383,102 @@ pub fn to_filters(answer: &str, request: &str, today: Date) -> Result<Filters, S
         min_size_bytes: mentioned_size(min_size.as_deref(), &request)?,
         max_size_bytes: mentioned_size(max_size.as_deref(), &request)?,
     })
+}
+
+/// Makes sure no word was ignored before files are changed. The model can drop
+/// a topic word, which would match more files than the user described. A word
+/// that nothing accounts for must then be in the file name.
+pub fn use_every_word(mut filters: Filters, words: &str) -> Result<Filters, String> {
+    const TIME: &[&str] = &[
+        "today",
+        "yesterday",
+        "day",
+        "days",
+        "week",
+        "weeks",
+        "month",
+        "months",
+        "year",
+        "years",
+        "since",
+        "before",
+        "after",
+        "until",
+        "older",
+        "newer",
+        "recent",
+    ];
+    const SIZE: &[&str] = &["kb", "mb", "gb", "bigger", "larger", "smaller", "size"];
+    const SMALL: &[&str] = &[
+        "i",
+        "ve",
+        "is",
+        "are",
+        "was",
+        "were",
+        "than",
+        "this",
+        "last",
+        "past",
+        "over",
+        "under",
+        "above",
+        "below",
+        "between",
+        "more",
+        "less",
+        "most",
+        "least",
+        "at",
+        "by",
+        "or",
+        "changed",
+        "edited",
+        "modified",
+        "created",
+        "made",
+        "those",
+        "these",
+        "every",
+        "everything",
+    ];
+    let has_dates = filters.modified_after.is_some() || filters.modified_before.is_some();
+    let has_sizes = filters.min_size_bytes.is_some() || filters.max_size_bytes.is_some();
+    let words = words.to_lowercase();
+    let mut types = Vec::new();
+    for word in words
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
+        let single = singular(word);
+        let is = |list: &[&str]| list.contains(&word) || list.contains(&single);
+        if is(TIME) {
+            if !has_dates {
+                return Err("I couldn't tell which dates you mean. Try rewording them.".to_string());
+            }
+        } else if is(SIZE) {
+            if !has_sizes {
+                return Err("I couldn't tell which size you mean. Try rewording it.".to_string());
+            }
+        } else if filters.name_words.iter().any(|w| w.contains(single))
+            || is(FILLER_WORDS)
+            || is(SMALL)
+            || (has_dates && is(MONTH_NAMES))
+            || ((has_dates || has_sizes) && word.starts_with(|c: char| c.is_ascii_digit()))
+        {
+            // Already used, or not about the files.
+        } else if let Some(endings) = endings(single, "") {
+            types.extend(endings);
+        } else if !is(TYPE_WORDS) {
+            filters.name_words.push(single.to_string());
+        }
+    }
+    if filters.extensions.is_empty() {
+        let mut seen = HashSet::new();
+        types.retain(|e| seen.insert(e.clone()));
+        filters.extensions = types;
+    }
+    Ok(filters)
 }
 
 /// "taxes" should also find "Tax Return". Search looks for the text anywhere in
@@ -785,6 +887,34 @@ pub mod tests {
             prepare("tax\nfiles", day).unwrap(),
             "Request: tax files\n(Date: Monday 2026-12-28)"
         );
+    }
+
+    #[test]
+    fn dropped_words_are_put_back_before_files_change() {
+        let photos = || Filters {
+            extensions: endings("photo", "").unwrap(),
+            ..Filters::default()
+        };
+        let words = |filters, text| use_every_word(filters, text).map(|f| f.name_words);
+        assert_eq!(words(photos(), "the IMG photos"), Ok(vec!["img".into()]));
+        assert_eq!(words(photos(), "all my photos"), Ok(vec![]));
+        assert_eq!(words(photos(), "photo 12"), Ok(vec!["12".into()]));
+        // A dropped date or size stops the request.
+        assert!(words(photos(), "photos from last week").is_err());
+        assert!(words(photos(), "photos over 5 MB").is_err());
+        let dated = Filters {
+            modified_after: Some("2026-05-01".into()),
+            ..photos()
+        };
+        assert_eq!(words(dated, "photos from May 2026"), Ok(vec![]));
+        // A dropped type is put back.
+        let tax = Filters {
+            name_words: vec!["tax".into()],
+            ..Filters::default()
+        };
+        let fixed = use_every_word(tax, "tax PDFs").unwrap();
+        assert_eq!(fixed.extensions, ["pdf"]);
+        assert_eq!(fixed.name_words, ["tax"]);
     }
 
     #[derive(Deserialize)]

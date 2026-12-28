@@ -1,0 +1,22 @@
+[
+  {"request":"move the bank statements into Finance","action":"move","files":"bank statements","folder":"Finance"},
+  {"request":"put videos from this year in Family Clips","action":"move","files":"videos from this year","folder":"Family Clips"},
+  {"request":"could you move word documents about history to Coursework","action":"move","files":"word documents about history","folder":"Coursework"},
+  {"request":"move report.docx to Archive inside Work","action":"move","files":"report.docx","folder":"Archive","inside":"Work"},
+  {"request":"all receipts from March should go in Expenses","action":"move","files":"receipts from March","folder":"Expenses"},
+  {"request":"create a folder called Pets and move the dog pictures into it","action":"move","files":"dog pictures","folder":"Pets"},
+  {"request":"organize my guitar tabs into Music Practice","action":"move","files":"guitar tabs","folder":"Music Practice"},
+  {"request":"move zip files bigger than 50 MB to Storage","action":"move","files":"zip files bigger than 50 MB","folder":"Storage"},
+  {"request":"I want the warranty PDFs moved, put them in Home","action":"move","files":"warranty PDFs","folder":"Home"},
+  {"request":"rename draft.txt to chapter one","action":"rename","files":"draft.txt","new_name":"chapter one"},
+  {"request":"rename scan0001.pdf as Passport Copy","action":"rename","files":"scan0001.pdf","new_name":"Passport Copy"},
+  {"request":"rename all the wedding photos to Sam and Alex","action":"rename","files":"wedding photos","new_name":"Sam and Alex"},
+  {"request":"change the name of cover letter to Cover Letter Acme","action":"rename","files":"cover letter","new_name":"Cover Letter Acme"},
+  {"request":"please rename the screenshots from today to Bug Report","action":"rename","files":"screenshots from today","new_name":"Bug Report"},
+  {"request":"create a new folder named Winter 2027","action":"create_folder","folder":"Winter 2027"},
+  {"request":"make a folder for me called Ideas in Personal","action":"create_folder","folder":"Ideas","inside":"Personal"},
+  {"request":"add a Drafts folder to Writing","action":"create_folder","folder":"Drafts","inside":"Writing"},
+  {"request":"group my photos by the place they were taken","action":"other"},
+  {"request":"make this PDF smaller","action":"other"},
+  {"request":"show me the files I need to move","action":"find"}
+]

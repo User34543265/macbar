@@ -1,0 +1,399 @@
+//! Works out what an organizing request asks for.
+//!
+//! The model only names the action, the files and the folder, in words copied
+//! from the request. It never sees or writes a path. `plan.rs` finds the real
+//! files and works out exactly what would change.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+const INSTRUCTIONS: &str = "You read a request to organize files. Reply with JSON only. Copy words exactly from the request and never invent names.
+
+action:
+- move: put files into a folder.
+- rename: change the name of a file or files.
+- create_folder: only make a new folder, without moving any files.
+- find: only look for files, changing nothing.
+- other: anything else, such as deleting, copying, opening or editing files, or sorting files into several folders.
+files: for move and rename, the words that say which files, including any type, date or size.
+folder: for move and create_folder, the name of the folder, without the word folder.
+inside: only if the request says which existing folder the folder is in or goes in.
+new_name: for rename, the new name.";
+
+/// Worked examples. None of them are in the eval files.
+const EXAMPLES: &[(&str, &str)] = &[
+    (
+        "move my garden PDFs into Allotment",
+        r#"{"action":"move","files":"garden PDFs","folder":"Allotment"}"#,
+    ),
+    (
+        "rename sketch.png to front door",
+        r#"{"action":"rename","files":"sketch.png","new_name":"front door"}"#,
+    ),
+    (
+        "make a new folder called Holiday Plans",
+        r#"{"action":"create_folder","folder":"Holiday Plans"}"#,
+    ),
+    (
+        "put the songs from last month over 5 MB in the Old Music folder inside Media",
+        r#"{"action":"move","files":"songs from last month over 5 MB","folder":"Old Music","inside":"Media"}"#,
+    ),
+    (
+        "create a Recipes folder in Kitchen",
+        r#"{"action":"create_folder","folder":"Recipes","inside":"Kitchen"}"#,
+    ),
+    (
+        "change the name of the electricity bills to power 2025",
+        r#"{"action":"rename","files":"electricity bills","new_name":"power 2025"}"#,
+    ),
+    (
+        "can you create a folder named Garage and move all contracts there",
+        r#"{"action":"move","files":"contracts","folder":"Garage"}"#,
+    ),
+    (
+        "sort my downloads by type into different folders",
+        r#"{"action":"other"}"#,
+    ),
+    (
+        "which letters did I put in the archive last week",
+        r#"{"action":"find"}"#,
+    ),
+    (
+        "all videos from 2023 should go to Clips",
+        r#"{"action":"move","files":"videos from 2023","folder":"Clips"}"#,
+    ),
+    ("copy the lease to my USB stick", r#"{"action":"other"}"#),
+];
+
+const NOT_POSSIBLE: &str = "I can find files, move them into a folder, rename them, or create a folder. Try \"move tax PDFs into Taxes\".";
+const NO_DELETING: &str = "macbar can't delete files. It can find, move and rename them.";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Route {
+    Find,
+    Organize,
+}
+
+/// Decides which instructions the model gets. Rust does this, so plain
+/// searches work exactly as they did before organizing was added.
+pub fn route(request: &str) -> Result<Route, String> {
+    let request = request.to_lowercase();
+    let words: Vec<&str> = request
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    let first = words
+        .iter()
+        .find(|w| !["please", "can", "could", "you", "macbar"].contains(w));
+    if first.is_some_and(|w| {
+        [
+            "find", "show", "list", "search", "where", "which", "what", "look",
+        ]
+        .contains(w)
+    }) {
+        return Ok(Route::Find);
+    }
+    if has(&["delete", "erase"]) {
+        return Err(NO_DELETING.to_string());
+    }
+    if has(&[
+        "move", "put", "rename", "create", "make", "organize", "organise", "sort", "tidy", "group",
+        "transfer", "relocate", "change", "go", "goes", "add",
+    ]) {
+        return Ok(Route::Organize);
+    }
+    if first.is_some_and(|w| ["trash", "remove", "bin"].contains(w)) {
+        return Err(NO_DELETING.to_string());
+    }
+    if first.is_some_and(|w| ["copy", "duplicate", "open", "edit"].contains(w)) {
+        return Err(NOT_POSSIBLE.to_string());
+    }
+    Ok(Route::Find)
+}
+
+pub fn conversation(prepared_request: &str) -> Value {
+    let mut messages = vec![json!({ "role": "system", "content": INSTRUCTIONS })];
+    for (request, answer) in EXAMPLES {
+        messages.push(json!({ "role": "user", "content": format!("Request: {request}") }));
+        messages.push(json!({ "role": "assistant", "content": answer }));
+    }
+    messages.push(json!({ "role": "user", "content": prepared_request }));
+    Value::Array(messages)
+}
+
+/// The only shape of answer llama.cpp will let the model write.
+pub fn answer_schema() -> Value {
+    let text = |max: u32| json!({ "type": "string", "maxLength": max });
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action"],
+        "properties": {
+            "action": { "enum": ["move", "rename", "create_folder", "find", "other"] },
+            "files": text(200),
+            "folder": text(120),
+            "inside": text(120),
+            "new_name": text(120),
+        }
+    })
+}
+
+/// What the user asked for, still in their own words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Task {
+    Find,
+    Move {
+        files: String,
+        folder: String,
+        inside: Option<String>,
+    },
+    Rename {
+        files: String,
+        new_name: String,
+    },
+    CreateFolder {
+        folder: String,
+        inside: Option<String>,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    Move,
+    Rename,
+    CreateFolder,
+    Find,
+    Other,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Answer {
+    action: Action,
+    files: Option<String>,
+    folder: Option<String>,
+    inside: Option<String>,
+    new_name: Option<String>,
+}
+
+/// Reads the model's answer. Names must really be in the request, so the model
+/// can't make up a folder or a new file name.
+pub fn read_answer(answer: &str, request: &str) -> Result<Task, String> {
+    let answer: Answer = serde_json::from_str(answer)
+        .map_err(|_| "The model gave an answer macbar can't use. Try rewording.".to_string())?;
+    let name = |text: Option<String>| text.and_then(|t| copied_from(request, &t));
+    let folder = |text| {
+        name(text).ok_or(
+            "I couldn't tell which folder you meant. Try \"move tax PDFs into Taxes\".".to_string(),
+        )
+    };
+    let files = |text: Option<String>| {
+        let words = text.map(|t| mentioned_words(request, &t));
+        words
+            .filter(|w| !w.is_empty())
+            .ok_or("Say which files you mean, such as \"tax PDFs\".".to_string())
+    };
+    // A folder can't be inside itself, so that was the model repeating a name.
+    let inside = |text: Option<String>, folder: &str| {
+        name(text).filter(|i| i.to_lowercase() != folder.to_lowercase())
+    };
+    Ok(match answer.action {
+        Action::Find => Task::Find,
+        Action::Other => return Err(NOT_POSSIBLE.to_string()),
+        Action::Move => {
+            let folder = folder(answer.folder)?;
+            Task::Move {
+                files: files(answer.files)?,
+                inside: inside(answer.inside, &folder),
+                folder,
+            }
+        }
+        Action::CreateFolder => {
+            let folder = folder(answer.folder)?;
+            Task::CreateFolder {
+                inside: inside(answer.inside, &folder),
+                folder,
+            }
+        }
+        Action::Rename => Task::Rename {
+            files: files(answer.files)?,
+            new_name: name(answer.new_name).ok_or(
+                "I couldn't tell the new name. Try \"rename notes.txt to ideas\".".to_string(),
+            )?,
+        },
+    })
+}
+
+/// Finds the text in the request as whole words, and returns it with the
+/// request's own capital letters.
+fn copied_from(request: &str, text: &str) -> Option<String> {
+    let text = text.trim().trim_matches(['"', '\'', '“', '”']).trim();
+    let wanted: Vec<char> = text.chars().collect();
+    let request: Vec<char> = request.chars().collect();
+    if wanted.is_empty() || wanted.len() > request.len() {
+        return None;
+    }
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    (0..=request.len() - wanted.len()).find_map(|start| {
+        let end = start + wanted.len();
+        let found = &request[start..end];
+        let whole_words = (start == 0 || !request[start - 1].is_alphanumeric())
+            && request.get(end).is_none_or(|c| !c.is_alphanumeric());
+        (whole_words && found.iter().zip(&wanted).all(|(a, b)| same(*a, *b)))
+            .then(|| found.iter().collect())
+    })
+}
+
+/// Drops any words that aren't in the request.
+fn mentioned_words(request: &str, text: &str) -> String {
+    let plain = |w: &str| {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    let known: HashSet<String> = request.split_whitespace().map(plain).collect();
+    text.split_whitespace()
+        .filter(|w| known.contains(&plain(w)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    #[test]
+    fn searches_never_reach_the_organizing_instructions() {
+        for request in [
+            "PDFs about taxes from last month",
+            "find files I moved yesterday",
+            "show me where I put the lease",
+            "photos bigger than 5 MB",
+            "find anything called delete me",
+        ] {
+            assert_eq!(route(request), Ok(Route::Find), "{request}");
+        }
+        for request in [
+            "move tax PDFs into Taxes",
+            "Please rename notes.txt to ideas",
+            "can you put my photos in Pictures",
+            "all invoices should go in Billing",
+        ] {
+            assert_eq!(route(request), Ok(Route::Organize), "{request}");
+        }
+    }
+
+    #[test]
+    fn deleting_and_copying_are_refused_without_asking_the_model() {
+        for request in [
+            "delete notes.txt",
+            "move old photos to Junk then delete them",
+            "erase everything",
+            "remove all PDFs",
+            "copy notes.txt",
+        ] {
+            assert!(route(request).is_err(), "{request}");
+        }
+    }
+
+    #[test]
+    fn names_come_from_the_request() {
+        let read = |answer: &str| read_answer(answer, "Move my tax PDFs into Old Taxes");
+        assert_eq!(
+            read(r#"{"action":"move","files":"tax PDFs","folder":"old taxes"}"#),
+            Ok(Task::Move {
+                files: "tax PDFs".into(),
+                folder: "Old Taxes".into(),
+                inside: None
+            })
+        );
+        // Invented names, part-words and missing parts are all refused.
+        for answer in [
+            r#"{"action":"move","files":"tax PDFs","folder":"C:\\Windows"}"#,
+            r#"{"action":"move","files":"tax PDFs","folder":"Taxe"}"#,
+            r#"{"action":"move","files":"photos","folder":"Old Taxes"}"#,
+            r#"{"action":"move","files":"tax PDFs"}"#,
+            r#"{"action":"rename","files":"tax PDFs","new_name":"secret"}"#,
+            r#"{"action":"delete","files":"tax PDFs"}"#,
+            r#"{"action":"move","files":"tax","folder":"Old Taxes","path":"C:\\"}"#,
+            r#"{"action":"other"}"#,
+            "not json",
+        ] {
+            assert!(read(answer).is_err(), "{answer}");
+        }
+    }
+
+    #[test]
+    fn unusual_letters_do_not_break_name_matching() {
+        assert_eq!(
+            copied_from("put it in “Été İstanbul” 📁", "été i̇stanbul"),
+            None
+        );
+        assert_eq!(copied_from("put it in “ÉTÉ”", "été"), Some("ÉTÉ".into()));
+        assert_eq!(copied_from("", "x"), None);
+        assert_eq!(copied_from("x", ""), None);
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Sample {
+        request: String,
+        action: String,
+        files: Option<String>,
+        folder: Option<String>,
+        inside: Option<String>,
+        new_name: Option<String>,
+    }
+
+    /// Prints every answer and returns (correct, total). Small words such as
+    /// "my" don't matter in `files`; everything else must match exactly.
+    pub fn score(file: &str, ask: impl Fn(&str) -> Result<String, String>) -> (usize, usize) {
+        let plain = |text: &str| {
+            text.to_lowercase()
+                .split_whitespace()
+                .filter(|w| !["my", "the", "all", "of", "file", "files", "called"].contains(w))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let samples: Vec<Sample> = serde_json::from_str(file).unwrap();
+        let mut correct = 0;
+        for sample in &samples {
+            let got = match route(&sample.request) {
+                Err(e) => Err(e),
+                Ok(Route::Find) => Ok(Task::Find),
+                Ok(Route::Organize) => ask(&format!("Request: {}", sample.request))
+                    .and_then(|a| read_answer(&a, &sample.request)),
+            };
+            let (action, files, folder, inside, new_name) = match got.clone() {
+                Err(_) => ("other", None, None, None, None),
+                Ok(Task::Find) => ("find", None, None, None, None),
+                Ok(Task::Move {
+                    files,
+                    folder,
+                    inside,
+                }) => ("move", Some(files), Some(folder), inside, None),
+                Ok(Task::Rename { files, new_name }) => {
+                    ("rename", Some(files), None, None, Some(new_name))
+                }
+                Ok(Task::CreateFolder { folder, inside }) => {
+                    ("create_folder", None, Some(folder), inside, None)
+                }
+            };
+            let same = action == sample.action
+                && files.map(|f| plain(&f)) == sample.files.as_deref().map(plain)
+                && folder == sample.folder
+                && inside == sample.inside
+                && new_name == sample.new_name;
+            if same {
+                correct += 1;
+                println!("PASS  {}", sample.request);
+            } else {
+                println!("MISS  {}\n  got: {got:?}", sample.request);
+            }
+        }
+        println!("SCORE {correct} of {}", samples.len());
+        (correct, samples.len())
+    }
+}

@@ -145,7 +145,7 @@ impl Query {
     }
 
     /// Every filter that is set has to match.
-    fn matches(&self, name: &str, modified: Option<SystemTime>, size: u64) -> bool {
+    pub fn matches(&self, name: &str, modified: Option<SystemTime>, size: u64) -> bool {
         let name = name.to_lowercase();
         let extension = Path::new(&name)
             .extension()
@@ -167,37 +167,152 @@ impl Query {
 
 /// Searches the given folders, which must be real (canonical) paths.
 pub fn search(roots: &[PathBuf], query: &Query, limits: &Limits) -> SearchResults {
-    let started = Instant::now();
     let mut found: Vec<Candidate> = Vec::new();
+    let mut total = 0;
+    let walk = walk(roots, limits, |entry, details| {
+        let modified = details.modified().ok();
+        let name = entry.file_name();
+        if !details.is_dir() && query.matches(&name.to_string_lossy(), modified, details.len()) {
+            total += 1;
+            found.push(Candidate {
+                path: entry.path(),
+                modified,
+                size: details.len(),
+            });
+            // Keep memory use small when a huge number of files match.
+            if found.len() >= limits.max_results.saturating_mul(4).max(64) {
+                keep_newest(&mut found, limits.max_results);
+            }
+        }
+    });
+    keep_newest(&mut found, limits.max_results);
+
     let mut results = SearchResults {
         files: Vec::new(),
-        total: 0,
+        total,
+        timed_out: walk.timed_out,
+        unreadable_folders: walk.unreadable_folders,
+        unavailable: walk.unavailable,
+    };
+    for file in found {
+        // Last check before anything is shown: where does this file really live?
+        if is_really_inside(&file.path, &walk.usable_roots) {
+            results.files.push(file.into_hit());
+        } else {
+            results.total -= 1;
+        }
+    }
+    results
+}
+
+/// Real paths, for planning changes. These never leave Rust.
+pub struct FoundFiles {
+    pub paths: Vec<PathBuf>,
+    /// How many matched, including any beyond the limit.
+    pub total: usize,
+    pub timed_out: bool,
+}
+
+/// Finds files in any order, with the same rules as `search`.
+pub fn find_files(
+    roots: &[PathBuf],
+    limits: &Limits,
+    wanted: impl Fn(&str, Option<SystemTime>, u64) -> bool,
+) -> FoundFiles {
+    let mut paths = Vec::new();
+    let mut total = 0;
+    let walk = walk(roots, limits, |entry, details| {
+        let name = entry.file_name();
+        if !details.is_dir()
+            && wanted(
+                &name.to_string_lossy(),
+                details.modified().ok(),
+                details.len(),
+            )
+        {
+            total += 1;
+            if paths.len() < limits.max_results {
+                paths.push(entry.path());
+            }
+        }
+    });
+    let before = paths.len();
+    paths.retain(|path| is_really_inside(path, &walk.usable_roots));
+    FoundFiles {
+        total: total - (before - paths.len()),
+        paths,
+        timed_out: walk.timed_out,
+    }
+}
+
+/// Finds folders by name, including the chosen folders themselves. Returns
+/// None if it ran out of time.
+pub fn find_folders(roots: &[PathBuf], limits: &Limits, name: &str) -> Option<Vec<PathBuf>> {
+    let name = name.to_lowercase();
+    let mut found = Vec::new();
+    let walk = walk(roots, limits, |entry, details| {
+        if details.is_dir() && entry.file_name().to_string_lossy().to_lowercase() == name {
+            found.push(entry.path());
+        }
+    });
+    if walk.timed_out {
+        return None;
+    }
+    found.retain(|path| is_really_inside(path, &walk.usable_roots));
+    let is_named = |r: &&&PathBuf| {
+        r.file_name()
+            .is_some_and(|n| n.to_string_lossy().to_lowercase() == name)
+    };
+    found.extend(
+        walk.usable_roots
+            .iter()
+            .filter(is_named)
+            .map(|r| r.to_path_buf()),
+    );
+    found.sort();
+    Some(found)
+}
+
+struct Walk<'a> {
+    usable_roots: Vec<&'a PathBuf>,
+    timed_out: bool,
+    unreadable_folders: usize,
+    unavailable: Vec<String>,
+}
+
+/// Visits every file and folder inside the roots, without following links.
+fn walk<'a>(
+    roots: &'a [PathBuf],
+    limits: &Limits,
+    mut visit: impl FnMut(&fs::DirEntry, &fs::Metadata),
+) -> Walk<'a> {
+    let started = Instant::now();
+    let mut walk = Walk {
+        usable_roots: Vec::new(),
         timed_out: false,
         unreadable_folders: 0,
         unavailable: Vec::new(),
     };
-
-    let mut usable_roots: Vec<&PathBuf> = Vec::new();
     for root in roots {
         // If a chosen folder was swapped for a link, it now resolves to a
         // different place, which the user never chose.
         if fs::canonicalize(root).is_ok_and(|real| real == *root) {
-            usable_roots.push(root);
+            walk.usable_roots.push(root);
         } else {
-            results.unavailable.push(display_path(root));
+            walk.unavailable.push(display_path(root));
         }
     }
 
-    let mut pending: Vec<PathBuf> = usable_roots.iter().map(|r| r.to_path_buf()).collect();
-    'walk: while let Some(folder) = pending.pop() {
+    let mut pending: Vec<PathBuf> = walk.usable_roots.iter().map(|r| r.to_path_buf()).collect();
+    while let Some(folder) = pending.pop() {
         let Ok(entries) = fs::read_dir(&folder) else {
-            results.unreadable_folders += 1;
+            walk.unreadable_folders += 1;
             continue;
         };
         for entry in entries.flatten() {
             if started.elapsed() >= limits.max_time {
-                results.timed_out = true;
-                break 'walk;
+                walk.timed_out = true;
+                return walk;
             }
             let Ok(kind) = entry.file_type() else {
                 continue;
@@ -208,41 +323,13 @@ pub fn search(roots: &[PathBuf], query: &Query, limits: &Limits) -> SearchResult
             }
             if kind.is_dir() {
                 pending.push(entry.path());
-                continue;
             }
-            let Ok(details) = entry.metadata() else {
-                continue;
-            };
-            let modified = details.modified().ok();
-            if query.matches(
-                &entry.file_name().to_string_lossy(),
-                modified,
-                details.len(),
-            ) {
-                results.total += 1;
-                found.push(Candidate {
-                    path: entry.path(),
-                    modified,
-                    size: details.len(),
-                });
-                // Keep memory use small when a huge number of files match.
-                if found.len() >= limits.max_results.saturating_mul(4).max(64) {
-                    keep_newest(&mut found, limits.max_results);
-                }
+            if let Ok(details) = entry.metadata() {
+                visit(&entry, &details);
             }
         }
     }
-    keep_newest(&mut found, limits.max_results);
-
-    for file in found {
-        // Last check before anything is shown: where does this file really live?
-        if is_really_inside(&file.path, &usable_roots) {
-            results.files.push(file.into_hit());
-        } else {
-            results.total -= 1;
-        }
-    }
-    results
+    walk
 }
 
 fn is_really_inside(path: &Path, roots: &[&PathBuf]) -> bool {
@@ -319,7 +406,7 @@ fn local_midnight(day: Date) -> Result<SystemTime, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::process::Command;
     use tempfile::TempDir;
@@ -375,7 +462,7 @@ mod tests {
     }
 
     /// Junctions are Windows folder links that need no special permission.
-    fn make_junction(link: &Path, target: &Path) {
+    pub fn make_junction(link: &Path, target: &Path) {
         let status = Command::new("cmd")
             .args(["/C", "mklink", "/J"])
             .arg(display_path(link))

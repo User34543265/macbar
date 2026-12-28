@@ -8,6 +8,13 @@ const panel = document.querySelector("#panel");
 const panelContent = document.querySelector("#panel-content");
 const answerView = document.querySelector("#answer");
 const settingsView = document.querySelector("#settings");
+const planView = document.querySelector("#plan");
+const planTitle = document.querySelector("#plan-title");
+const planSteps = document.querySelector("#plan-steps");
+const planSkipped = document.querySelector("#plan-skipped");
+const skippedList = document.querySelector("#skipped-list");
+const approveButton = document.querySelector("#approve-plan");
+const cancelButton = document.querySelector("#cancel-plan");
 const settingsStatus = document.querySelector("#settings-status");
 const filterDetails = document.querySelector("#filters");
 const filterSummary = document.querySelector("#filter-summary");
@@ -46,9 +53,13 @@ let folderCount = 0;
 let modelState = "starting";
 let searching = false;
 let dialogOpen = false;
+// The id of the plan on screen, or null if there isn't one.
+let planId = null;
 
 // The window is only the bar until there's something to show.
 function showView(view) {
+  if (view !== planView) dropPlan();
+  planView.hidden = view !== planView;
   answerView.hidden = view !== answerView;
   settingsView.hidden = view !== settingsView;
   panel.hidden = view === null;
@@ -79,7 +90,8 @@ function restartIdleTimer() {
 }
 
 function closeIfIdle() {
-  const inUse = searching || dialogOpen || document.documentElement.matches(":hover");
+  // A plan stays up until it's approved or cancelled.
+  const inUse = searching || dialogOpen || planId !== null || document.documentElement.matches(":hover");
   if (inUse) restartIdleTimer();
   else showView(null);
 }
@@ -98,7 +110,7 @@ function updateButtons() {
   clearButton.disabled = searching || !hasFilter;
   requestButton.disabled = searching || requestInput.value.trim() === "";
   requestInput.placeholder =
-    folderCount === 0 ? "Add a folder in settings to start" : "Ask macbar to find files";
+    folderCount === 0 ? "Add a folder in settings to start" : "Find or organize files";
   filterSummary.textContent = summarizeFilters();
 }
 
@@ -149,6 +161,84 @@ function formatSize(bytes) {
   return `${bytes.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[unit]}`;
 }
 
+// File names are untrusted text. Characters that reverse or hide part of a
+// name are shown as a symbol, so a name can't pretend to be another one.
+function textLine(className, text) {
+  const line = document.createElement("span");
+  line.className = className;
+  line.textContent = text.replace(/[\p{Cc}\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]/gu, "\ufffd");
+  return line;
+}
+
+function showPlan({ id, title, steps, skipped }) {
+  planTitle.textContent = title;
+  planSteps.replaceChildren(
+    ...steps.map((step) => {
+      const item = document.createElement("li");
+      if (step.kind === "create_folder") {
+        item.append(textLine("file-name", "New folder"), textLine("file-folder", step.path));
+      } else if (step.kind === "rename") {
+        item.append(
+          textLine("file-name", step.name),
+          textLine("new-name", `New name: ${step.new_name}`),
+          textLine("file-folder", `In ${step.folder}`),
+        );
+      } else {
+        item.append(
+          textLine("file-name", step.name),
+          textLine("file-folder", `From ${step.from}`),
+          textLine("file-folder", `To ${step.to}`),
+        );
+      }
+      return item;
+    }),
+  );
+  planSkipped.hidden = skipped.length === 0;
+  skippedList.replaceChildren(
+    ...skipped.map(({ name, reason }) => {
+      const item = document.createElement("li");
+      item.append(textLine("", `${name}: ${reason}`));
+      return item;
+    }),
+  );
+  planId = id;
+  approveButton.disabled = false;
+  showView(planView);
+  // Not the Approve button, so an extra Enter can't approve by accident.
+  planTitle.focus();
+}
+
+// Leaving a plan any other way than Approve cancels it in Rust too.
+function dropPlan() {
+  if (planId === null) return;
+  planId = null;
+  invoke("cancel_plan").catch(console.error);
+}
+
+async function approvePlan() {
+  const id = planId;
+  if (id === null) return;
+  planId = null;
+  approveButton.disabled = true;
+  let message;
+  let failed = false;
+  try {
+    message = await invoke("approve_plan", { id });
+  } catch (error) {
+    message = String(error);
+    failed = true;
+  }
+  showMessage(message, failed);
+}
+
+function showMessage(message, isError = false) {
+  resultList.replaceChildren();
+  filterDetails.hidden = true;
+  showView(answerView);
+  setStatus(statusLine, message, isError);
+  requestInput.focus();
+}
+
 function showResults({ files }) {
   resultList.replaceChildren(
     ...files.map((file) => {
@@ -157,16 +247,11 @@ function showResults({ files }) {
         file.modified_ms === null
           ? "Date unknown"
           : `Changed ${dateFormat.format(new Date(file.modified_ms))}`;
-      for (const [className, text] of [
-        ["file-name", file.name],
-        ["file-folder", file.folder],
-        ["file-details", `${changed}, ${formatSize(file.size_bytes)}`],
-      ]) {
-        const line = document.createElement("span");
-        line.className = className;
-        line.textContent = text;
-        item.append(line);
-      }
+      item.append(
+        textLine("file-name", file.name),
+        textLine("file-folder", file.folder),
+        textLine("file-details", `${changed}, ${formatSize(file.size_bytes)}`),
+      );
       return item;
     }),
   );
@@ -206,7 +291,13 @@ async function search(request = null) {
       filterDetails.hidden = true;
       filterDetails.open = false;
       setStatus(statusLine, "Reading your request…");
-      showFilters(await invoke("read_request", { request }));
+      const reply = await invoke("read_request", { request });
+      if (reply.kind === "plan") {
+        showPlan(reply.plan);
+        return;
+      }
+      showFilters(reply.filters);
+      filterDetails.hidden = false;
     }
     setStatus(statusLine, "Searching…");
     const results = await invoke("search_files", { filters: readFilters() });
@@ -216,7 +307,6 @@ async function search(request = null) {
     setStatus(statusLine, String(error), true);
   } finally {
     searching = false;
-    filterDetails.hidden = false;
     updateButtons();
     restartIdleTimer();
   }
@@ -224,6 +314,7 @@ async function search(request = null) {
 
 // Explains what's missing if a request can't be answered yet.
 function ask() {
+  if (searching) return;
   if (folderCount === 0) {
     showView(settingsView);
     setStatus(settingsStatus, "Add a folder first. macbar only looks in folders you choose.");
@@ -352,6 +443,11 @@ async function watchModel() {
 
 modelButton.addEventListener("click", () => withDialog(modelButton, chooseModel));
 addButton.addEventListener("click", () => withDialog(addButton, addFolder));
+approveButton.addEventListener("click", approvePlan);
+cancelButton.addEventListener("click", () => {
+  showView(null);
+  requestInput.focus();
+});
 quitButton.addEventListener("click", () => invoke("quit"));
 settingsButton.addEventListener("click", () =>
   showView(settingsView.hidden ? settingsView : null),
@@ -359,7 +455,8 @@ settingsButton.addEventListener("click", () =>
 bar.addEventListener("input", () => {
   updateButtons();
   // Clearing the bar means you're done with the answer.
-  if (requestInput.value === "" && !answerView.hidden && !searching) showView(null);
+  const showingReply = !answerView.hidden || !planView.hidden;
+  if (requestInput.value === "" && showingReply && !searching) showView(null);
 });
 filterForm.addEventListener("input", updateButtons);
 clearButton.addEventListener("click", () => {
@@ -412,7 +509,7 @@ for (const type of ["pointermove", "pointerdown", "keydown", "wheel"]) {
 }
 // When the hotkey brings the window back, be ready to type.
 window.addEventListener("focus", () => {
-  if (settingsView.hidden) requestInput.focus();
+  if (settingsView.hidden && planView.hidden) requestInput.focus();
   restartIdleTimer();
 });
 new ResizeObserver(fitWindow).observe(panelContent);
