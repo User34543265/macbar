@@ -45,6 +45,8 @@ const undoButton = document.querySelector("#undo-button");
 const undoLastButton = document.querySelector("#undo-last");
 
 const similarLine = document.querySelector("#similar");
+const suggestions = document.querySelector("#suggestions");
+const suggestionList = document.querySelector("#suggestion-list");
 const typesInput = document.querySelector("#types");
 const afterInput = document.querySelector("#after");
 const beforeInput = document.querySelector("#before");
@@ -341,6 +343,29 @@ function problemItem({ name, reason }) {
   return item;
 }
 
+// Says what macbar can't do, with buttons for the closest things it can. Each
+// one is an ordinary request, so changes still need approval.
+function showStuck({ title, message, suggestions: ideas }) {
+  showMessage(title, message);
+  suggestions.hidden = ideas.length === 0;
+  suggestionList.replaceChildren(
+    ...ideas.map(({ label, request, complete }) => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.append(textLine("", label));
+      button.addEventListener("click", () => {
+        requestInput.value = request;
+        updateButtons();
+        requestInput.focus();
+        if (complete) ask();
+      });
+      item.append(button);
+      return item;
+    }),
+  );
+}
+
 // Leaving a plan any other way than Approve cancels it in Rust too.
 function dropPlan() {
   if (planId === null) return;
@@ -389,7 +414,7 @@ async function undoLast() {
     backTo = from === settingsView || from === answerView ? from : startView;
     showPlan(plan);
   } catch (error) {
-    showMessage(NOT_DONE, String(error), true);
+    showMessage("Can't undo", String(error));
     if (from === settingsView) backTo = settingsView;
   }
 }
@@ -405,6 +430,7 @@ function showMessage(step, message, isError = false) {
 
 function clearAnswer() {
   resultList.replaceChildren();
+  suggestions.hidden = true;
   undoButton.hidden = true;
 }
 
@@ -491,6 +517,11 @@ async function search(request = null) {
       if (reply.kind === "plan") {
         searching = false;
         showPlan(reply.plan);
+        return;
+      }
+      if (reply.kind === "stuck") {
+        showStuck(reply.stuck);
+        step = reply.stuck.title;
         return;
       }
       filters = reply.filters;

@@ -368,6 +368,19 @@ label {
   border-radius: 999px;
 }
 
+#suggestions {
+  margin-top: 14px;
+}
+
+#suggestion-list button {
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 12px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 #add-first-folder {
   width: 100%;
   margin-top: 12px;

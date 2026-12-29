@@ -101,6 +101,9 @@ to `%LOCALAPPDATA%\io.github.user34543265.macbar\models` and saves it as the set
 
 - `organize.rs` reads the request. The model gives an action and words copied from
   the request, never a path. Rust drops any name that is not in the request.
+- `suggest.rs` answers requests that can't be done as asked, with the closest thing
+  that can. These are fixed rules, never the model's ideas. A suggestion is only text
+  for the bar, so it goes through the same checks, preview and approval as typing it.
 - `plan.rs` finds the real files, checks names and destinations, and builds the
   exact list to approve. Only the plan's id comes back from the page. A plan works
   once, lasts 10 minutes, and is cancelled by a new request.

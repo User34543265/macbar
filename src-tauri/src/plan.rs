@@ -168,6 +168,9 @@ pub fn is_free_for(from: &Path, to: &Path) -> bool {
     !is_taken(to) || (from != to && fs::canonicalize(to).is_ok_and(|real| real == *from))
 }
 
+/// How the message starts when there are no files to change.
+pub const NO_MATCH: &str = "No files matched";
+
 /// How the request's words for its files are turned into search filters.
 pub type ReadFiles<'a> = &'a dyn Fn(&str) -> Result<Query, String>;
 
@@ -238,7 +241,7 @@ impl Planner<'_> {
             return Err("Looking for the files took too long, so the list may be incomplete. Try a smaller folder.".to_string());
         }
         if found.total == 0 {
-            return Err(format!("No files matched \"{words}\"."));
+            return Err(format!("{NO_MATCH} \"{words}\"."));
         }
         if found.total > found.paths.len() {
             return Err(format!(

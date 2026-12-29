@@ -323,6 +323,11 @@ pub fn words_of(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// "old", "biggest" and similar say how to sort files, not what's in a name.
+pub fn is_order_word(word: &str) -> bool {
+    ORDERS.iter().any(|(_, list)| has(list, word))
+}
+
 fn year_of(word: &str) -> Option<i32> {
     let year = word.parse().ok().filter(|_| word.len() == 4)?;
     (1970..=2099).contains(&year).then_some(year)
@@ -567,7 +572,6 @@ pub fn loosen(
                 || HOLIDAYS.iter().any(|(h, ..)| w.starts_with(h))
                 || year_of(w).is_some())
     };
-    let is_order = |w: &str| ORDERS.iter().any(|(_, list)| has(list, w));
 
     let mut hints: Vec<String> = Vec::new();
     let mut topics: Vec<String> = Vec::new();
@@ -592,7 +596,7 @@ pub fn loosen(
             .any(|t| words_of(t).contains(&short));
         // Words such as "old" and "christmas" may be in the name, but the date
         // or order already covers them.
-        let list = if topic && !is_about_time(w) && !is_order(w) {
+        let list = if topic && !is_about_time(w) && !is_order_word(w) {
             &mut topics
         } else {
             &mut hints
@@ -702,7 +706,7 @@ impl NameWords {
     }
 }
 
-fn nearly_same(a: &str, b: &str) -> bool {
+pub fn nearly_same(a: &str, b: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let (short, long) = (a.len().min(b.len()), a.len().max(b.len()));
     let has_digit = |w: &[char]| w.iter().any(|c| c.is_numeric());

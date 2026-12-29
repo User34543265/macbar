@@ -13,6 +13,7 @@ mod plan;
 mod requests;
 mod search;
 mod storage;
+mod suggest;
 mod undo;
 
 use action_log::ActionLog;
@@ -27,6 +28,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use suggest::Stuck;
 use tauri::{AppHandle, Manager, State, WebviewWindow, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -165,21 +167,24 @@ enum Reply {
     Search { filters: Filters },
     /// Changes that wait for the user's approval.
     Plan { plan: PlanView },
+    /// It can't be done as asked, so here are other things to try.
+    Stuck { stuck: Stuck },
 }
 
-/// Has the model turn a few words into exact filters, for organizing.
-fn read_filters(client: &Client, words: &str) -> Result<Filters, String> {
+/// Has the model turn the words for some files into exact filters, for
+/// organizing. Every word has to be used, even one the model left out.
+fn read_files(client: &Client, words: &str) -> Result<Query, String> {
     let today = requests::today()?;
     let answer = client.fill_in_filters(&requests::prepare(words, today)?)?;
     let filters = requests::to_filters(&answer, words, today)?;
+    let filters = requests::use_every_word(filters, words)?;
     if filters == Filters::default() {
-        return Err(
-            "I couldn't tell which files you mean. Try naming a topic, file type or date."
-                .to_string(),
-        );
+        return Err(format!(
+            "{} files you mean. Try naming a topic, file type or date.",
+            requests::UNCLEAR
+        ));
     }
-    filters.clone().validate()?;
-    Ok(filters)
+    filters.validate()
 }
 
 /// Reads a plain-English request. The result is only something to show: either
@@ -198,12 +203,13 @@ async fn read_request(
     let work = move || read_reply(&client, &roots, &request);
     let reply = tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|_| "Reading the request stopped unexpectedly. Try again.".to_string())??;
+        .map_err(|_| "Reading the request stopped unexpectedly. Try again.".to_string())?;
     Ok(match reply {
-        Read::Search(filters) => Reply::Search { filters },
-        Read::Plan(plan) => Reply::Plan {
+        Ok(Read::Search(filters)) => Reply::Search { filters },
+        Ok(Read::Plan(plan)) => Reply::Plan {
             plan: plans.propose(ticket, plan)?,
         },
+        Err(stuck) => Reply::Stuck { stuck },
     })
 }
 
@@ -212,19 +218,24 @@ enum Read {
     Plan(Plan),
 }
 
-fn read_reply(client: &Client, roots: &[PathBuf], request: &str) -> Result<Read, String> {
+fn read_reply(client: &Client, roots: &[PathBuf], request: &str) -> Result<Read, Stuck> {
+    let planner = Planner {
+        roots,
+        limits: &SEARCH_LIMITS,
+    };
+    let request = &requests::check(request)?;
+    if let Some(stuck) = suggest::refuse(request, &planner) {
+        return Err(stuck);
+    }
     if organize::route(request)? == Route::Organize {
-        let answer = client.read_task(&format!("Request: {}", requests::check(request)?))?;
-        let task = organize::read_answer(&answer, request)?;
+        let answer = client.read_task(&format!("Request: {request}"))?;
+        let task = organize::read_answer(&answer, request)?
+            .ok_or_else(|| suggest::not_possible(request, &planner))?;
         if task != Task::Find {
-            let planner = Planner {
-                roots,
-                limits: &SEARCH_LIMITS,
-            };
-            let read_files = |words: &str| -> Result<Query, String> {
-                requests::use_every_word(read_filters(client, words)?, words)?.validate()
-            };
-            return planner.plan(&task, &read_files).map(Read::Plan);
+            return planner
+                .plan(&task, &|words| read_files(client, words))
+                .map(Read::Plan)
+                .map_err(|error| other_files(error, &task, &planner));
         }
     }
     let today = requests::today()?;
@@ -232,6 +243,23 @@ fn read_reply(client: &Client, roots: &[PathBuf], request: &str) -> Result<Read,
     let filters = requests::to_loose_filters(&answer, request, today);
     filters.clone().validate()?;
     Ok(Read::Search(filters))
+}
+
+fn other_files(error: String, task: &Task, planner: &Planner) -> Stuck {
+    match task {
+        Task::Move {
+            files,
+            folder,
+            inside,
+        } => suggest::other_files(error, files, planner, |files| {
+            let place = inside.as_ref().map(|i| format!(" inside {i}"));
+            format!("move {files} into {folder}{}", place.unwrap_or_default())
+        }),
+        Task::Rename { files, new_name } => suggest::other_files(error, files, planner, |files| {
+            format!("rename {files} to {new_name}")
+        }),
+        _ => error.into(),
+    }
 }
 
 /// The Approve button. It sends only the id of the plan on screen, so the page

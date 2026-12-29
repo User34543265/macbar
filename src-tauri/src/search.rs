@@ -58,6 +58,8 @@ pub struct Query {
 struct Fit {
     kind: FitKind,
     score: u32,
+    /// The name has a word from the request that the model left out.
+    hinted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,6 +232,7 @@ impl Query {
             let exact = Fit {
                 kind: FitKind::Exact,
                 score: 0,
+                hinted: false,
             };
             return self.matches(name, modified, size).then_some(exact);
         };
@@ -325,6 +328,7 @@ impl Query {
         Some(Fit {
             kind,
             score: (100 + points).saturating_sub(penalty + unlikely),
+            hinted: hints > 0,
         })
     }
 
@@ -368,6 +372,8 @@ struct Found<'a> {
     partial: Vec<Candidate>,
     /// How many fit exactly, including any not kept.
     total: usize,
+    /// How many of those are hinted.
+    hinted: usize,
 }
 
 impl<'a> Found<'a> {
@@ -379,6 +385,7 @@ impl<'a> Found<'a> {
             close: Vec::new(),
             partial: Vec::new(),
             total: 0,
+            hinted: 0,
         }
     }
 
@@ -403,6 +410,7 @@ impl<'a> Found<'a> {
         let (list, limit) = match fit.kind {
             FitKind::Exact => {
                 self.total += 1;
+                self.hinted += usize::from(fit.hinted);
                 (&mut self.exact, self.max_results)
             }
             FitKind::Close => (&mut self.close, MAX_CLOSE),
@@ -429,6 +437,17 @@ impl<'a> Found<'a> {
         let has_topic = !self.query.name_words.is_empty();
         if self.total > self.exact.len() || (self.total > 0 && !has_topic) {
             self.close.clear();
+        }
+        // The model can miss the topic of a short request, such as "that tax
+        // PDF". Then the files with that word are the ones that were meant.
+        if !has_topic && self.hinted > 0 {
+            let (named, mut others): (Vec<_>, Vec<_>) =
+                self.exact.into_iter().partition(|f| f.fit.hinted);
+            others.truncate(MAX_CLOSE);
+            for file in &mut others {
+                file.fit.kind = FitKind::Close;
+            }
+            (self.exact, self.close, self.total) = (named, others, self.hinted);
         }
         self.exact.append(&mut self.close);
         if self.exact.is_empty() {
@@ -805,6 +824,16 @@ pub mod tests {
         assert_eq!(found, ["beach sunset.jpg", "IMG_2210.jpg"]);
         let found = find(r#"{"name_words":["zebra"],"loose":{"similar":["horse"]}}"#);
         assert!(found.is_empty());
+        // A topic the model missed still separates the files.
+        let query = filters(r#"{"extensions":["pdf"],"loose":{"hints":["tax"]}}"#);
+        let query = query.validate().unwrap();
+        let mut hinted = Found::new(&query, 100);
+        for name in ["tax.pdf", "bill.pdf"] {
+            hinted.consider(&[], name.into(), None, 1);
+        }
+        let (files, total) = hinted.finish();
+        assert_eq!((files.len(), total), (2, 1));
+        assert!(files[0].path.ends_with("tax.pdf") && files[1].fit.kind == FitKind::Close);
         let found = find(r#"{"loose":{"order":"largest"}}"#);
         assert_eq!(found[0], "drone footage raw.mov");
     }

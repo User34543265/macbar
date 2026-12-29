@@ -462,63 +462,90 @@ fn build(mut answer: Answer, request: &str, today: Date) -> Result<Filters, Stri
     })
 }
 
+/// Words about time, about size, and small words that describe nothing.
+const TIME: &[&str] = &[
+    "today",
+    "yesterday",
+    "day",
+    "days",
+    "week",
+    "weeks",
+    "month",
+    "months",
+    "year",
+    "years",
+    "since",
+    "before",
+    "after",
+    "until",
+    "older",
+    "newer",
+    "recent",
+];
+const SIZE: &[&str] = &["kb", "mb", "gb", "bigger", "larger", "smaller", "size"];
+const SMALL: &[&str] = &[
+    "i",
+    "ve",
+    "is",
+    "are",
+    "was",
+    "were",
+    "than",
+    "this",
+    "last",
+    "past",
+    "over",
+    "under",
+    "above",
+    "below",
+    "between",
+    "more",
+    "less",
+    "most",
+    "least",
+    "at",
+    "by",
+    "or",
+    "changed",
+    "edited",
+    "modified",
+    "created",
+    "made",
+    "those",
+    "these",
+    "every",
+    "everything",
+];
+
+/// Whether a word says nothing about a file's name: filler, or words about
+/// type, date or size.
+pub fn is_small_word(word: &str) -> bool {
+    let single = singular(word);
+    [FILLER_WORDS, SMALL, TIME, SIZE, MONTH_NAMES]
+        .iter()
+        .any(|list| list.contains(&word) || list.contains(&single))
+        || word.is_empty()
+        || word.starts_with(|c: char| c.is_ascii_digit())
+        || is_type_word(word)
+}
+
+pub fn is_type_word(word: &str) -> bool {
+    let single = singular(word);
+    TYPE_WORDS.contains(&single) || endings(single, "").is_some()
+}
+
+/// Words that a search understands, but that are too vague to move files by.
+pub fn is_vague(word: &str) -> bool {
+    loose::is_order_word(word) || ["recent", "older", "newer"].contains(&word)
+}
+
+/// How a message starts if part of a request wasn't understood.
+pub const UNCLEAR: &str = "I couldn't tell which";
+
 /// Makes sure no word was ignored before files are changed. The model can drop
 /// a topic word, which would match more files than the user described. A word
 /// that nothing accounts for must then be in the file name.
 pub fn use_every_word(mut filters: Filters, words: &str) -> Result<Filters, String> {
-    const TIME: &[&str] = &[
-        "today",
-        "yesterday",
-        "day",
-        "days",
-        "week",
-        "weeks",
-        "month",
-        "months",
-        "year",
-        "years",
-        "since",
-        "before",
-        "after",
-        "until",
-        "older",
-        "newer",
-        "recent",
-    ];
-    const SIZE: &[&str] = &["kb", "mb", "gb", "bigger", "larger", "smaller", "size"];
-    const SMALL: &[&str] = &[
-        "i",
-        "ve",
-        "is",
-        "are",
-        "was",
-        "were",
-        "than",
-        "this",
-        "last",
-        "past",
-        "over",
-        "under",
-        "above",
-        "below",
-        "between",
-        "more",
-        "less",
-        "most",
-        "least",
-        "at",
-        "by",
-        "or",
-        "changed",
-        "edited",
-        "modified",
-        "created",
-        "made",
-        "those",
-        "these",
-        "every",
-        "everything",
-    ];
     let has_dates = filters.modified_after.is_some() || filters.modified_before.is_some();
     let has_sizes = filters.min_size_bytes.is_some() || filters.max_size_bytes.is_some();
     let words = words.to_lowercase();
@@ -560,7 +587,7 @@ pub fn use_every_word(mut filters: Filters, words: &str) -> Result<Filters, Stri
 
 /// "taxes" should also find "Tax Return". Search looks for the text anywhere in
 /// a name, so a shorter word still finds the longer one.
-fn singular(word: &str) -> &str {
+pub fn singular(word: &str) -> &str {
     let stem = if ["xes", "ches", "shes", "sses"]
         .iter()
         .any(|end| word.ends_with(end))
