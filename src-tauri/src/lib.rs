@@ -4,6 +4,7 @@
 mod action_log;
 mod apply;
 mod corner;
+mod download;
 mod folders;
 mod model;
 mod organize;
@@ -114,6 +115,20 @@ async fn search_files(
 
 #[tauri::command]
 fn model_status(models: State<'_, Arc<ModelManager>>) -> ModelView {
+    models.view()
+}
+
+/// Uses macbar's standard model, downloading it if needed. The page can't say
+/// what to download.
+#[tauri::command]
+fn set_up_model(models: State<'_, Arc<ModelManager>>) -> ModelView {
+    models.set_up_standard();
+    models.view()
+}
+
+#[tauri::command]
+fn pause_download(models: State<'_, Arc<ModelManager>>) -> ModelView {
+    models.pause();
     models.view()
 }
 
@@ -323,8 +338,12 @@ pub fn run() {
             let config = app.path().app_config_dir()?;
             app.manage(FolderStore::load(config.join("folders.json")));
             app.manage(Arc::new(ActionLog::new(config.join("actions.jsonl"))));
-            let models = ModelManager::load(config.join("settings.json"));
-            models.start();
+            let models = ModelManager::load(
+                config.join("settings.json"),
+                app.path().app_local_data_dir()?.join("models"),
+                download::STANDARD_MODEL,
+            );
+            models.launch();
             app.manage(models);
 
             // Another program may own the hotkey. The app still works, and
@@ -341,6 +360,8 @@ pub fn run() {
             remove_folder,
             search_files,
             model_status,
+            set_up_model,
+            pause_download,
             approve_plan,
             cancel_plan,
             plan_undo,

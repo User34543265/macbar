@@ -11,6 +11,8 @@
     "allow-search-files",
     "allow-model-status",
     "allow-choose-model",
+    "allow-set-up-model",
+    "allow-pause-download",
     "allow-read-request",
     "allow-approve-plan",
     "allow-cancel-plan",

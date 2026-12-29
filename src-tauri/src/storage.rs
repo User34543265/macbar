@@ -23,7 +23,12 @@ pub fn write_json<T: Serialize + ?Sized>(file: &Path, value: &T) -> std::io::Res
     }
     let temporary = file.with_extension("json.tmp");
     fs::write(&temporary, json)?;
-    // Replacing is right here: it's one of macbar's own settings files.
-    #[allow(clippy::disallowed_methods)]
-    fs::rename(&temporary, file)
+    replace_own_file(&temporary, file)
+}
+
+/// Puts a finished file in place. Only for files macbar made for itself, never
+/// the user's, because it replaces what was there.
+#[allow(clippy::disallowed_methods)]
+pub fn replace_own_file(temporary: &Path, file: &Path) -> std::io::Result<()> {
+    fs::rename(temporary, file)
 }

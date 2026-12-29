@@ -56,6 +56,8 @@ on it to behave. The Rust code sets the limits:
 - **Searches can't leave your folders.** Links are never followed, and each
   result's real location is checked. Tests cover `..`, similarly named folders
   and Windows junctions.
+- **It uses the internet once.** It downloads one fixed model file and uses it only
+  if its SHA-256 fingerprint matches. Nothing about you or your files is sent.
 - **The model is private to the app.** Its server accepts connections only from
   this PC, needs a random key, and is ended by Windows if macbar crashes.
 
@@ -116,25 +118,19 @@ Expand-Archive llama.cpp\cpu.zip llama.cpp\b13368
 The hash should be
 `657C75770F99E64AD1BE8714244AF0889E68FA77CB12FC080867E497286C7598`.
 
-**3. Download the model** (2.5 GB)
-
-```powershell
-curl.exe -L --create-dirs -o models\Qwen3-4B-Q4_K_M.gguf https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf
-Get-FileHash models\Qwen3-4B-Q4_K_M.gguf
-```
-
-The hash should be
-`7485FE6F11AF29433BC51CAB58009521F205840F5B4AE3A32FA7F92E8534FDF5`.
-
-**4. Start macbar**
+**3. Start macbar**
 
 ```powershell
 npm run dev
 ```
 
-macbar opens as a small bar in the bottom-right corner. Open settings with the
-button on the right, add a folder, then choose the model file under **AI model**.
-To try a different model, choose another `.gguf` file.
+macbar opens as a small bar in the bottom-right corner. The first time, it downloads
+its AI model (2.5 GB) and shows the progress. You can pause it, and it carries on
+where it stopped if the connection drops or you close macbar. Meanwhile, choose
+**Add folder** to pick a folder it can search.
+
+After that, macbar opens ready to use. To try a different `.gguf` model, open
+**Advanced** in settings.
 
 **Ctrl+Shift+Space** shows or hides macbar from any app. Escape closes the panel,
 then hides the window. To close macbar completely, use **Quit macbar** in settings.
@@ -145,10 +141,10 @@ then hides the window. To close macbar completely, use **Quit macbar** in settin
 npm test
 ```
 
-To score the real model on the 20 requests as well:
+To score the real model on the 20 requests as well, after macbar has downloaded it:
 
 ```powershell
-$env:MACBAR_TEST_MODEL = "$PWD\models\Qwen3-4B-Q4_K_M.gguf"
+$env:MACBAR_TEST_MODEL = "$env:LOCALAPPDATA\io.github.user34543265.macbar\models\Qwen3-4B-Q4_K_M.gguf"
 npm test -- -- --ignored --nocapture real_model_final_score
 ```
 

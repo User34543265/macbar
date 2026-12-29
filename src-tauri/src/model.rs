@@ -1,8 +1,10 @@
 //! Runs the AI model with llama.cpp's server program, on this PC only.
 //!
-//! The model file is the single setting. Everything else here is fixed, and
+//! The model file is the single setting. If there is none, macbar downloads its
+//! standard model and saves that. Everything else here is fixed, and
 //! nothing outside this file decides how the server is started.
 
+use crate::download::{self, ModelFile, Progress, Stopped};
 use crate::folders::display_path;
 use crate::storage;
 use crate::{organize, requests};
@@ -43,7 +45,9 @@ struct Settings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Status {
-    NotChosen,
+    Downloading { received: u64, total: u64 },
+    Checking,
+    Paused { received: u64, total: u64 },
     Starting,
     Ready,
     Failed { message: String },
@@ -52,11 +56,17 @@ pub enum Status {
 #[derive(Debug, Serialize)]
 pub struct ModelView {
     name: Option<String>,
+    /// False if the user chose a model of their own.
+    standard: bool,
     status: Status,
 }
 
 pub struct ModelManager {
     settings_file: PathBuf,
+    models_folder: PathBuf,
+    standard_model: ModelFile,
+    /// Held while downloading, so two downloads never write to the same file.
+    downloading: Mutex<()>,
     inner: Mutex<Inner>,
 }
 
@@ -70,19 +80,23 @@ struct Inner {
 }
 
 impl ModelManager {
-    pub fn load(settings_file: PathBuf) -> Arc<Self> {
-        let (model, status) = match storage::read_json::<Settings>(&settings_file) {
-            Ok(settings) => (settings.model, Status::NotChosen),
-            Err(_) => (
-                None,
-                failed("Your model setting couldn't be read. Choose the model again."),
-            ),
-        };
+    pub fn load(
+        settings_file: PathBuf,
+        models_folder: PathBuf,
+        standard_model: ModelFile,
+    ) -> Arc<Self> {
+        // Without a readable setting, macbar sets up its standard model.
+        let model = storage::read_json::<Settings>(&settings_file)
+            .unwrap_or_default()
+            .model;
         Arc::new(Self {
             settings_file,
+            models_folder,
+            standard_model,
+            downloading: Mutex::new(()),
             inner: Mutex::new(Inner {
                 model,
-                status,
+                status: Status::Starting,
                 server: None,
                 generation: 0,
             }),
@@ -94,7 +108,7 @@ impl ModelManager {
         let stopped = inner.server.as_mut().is_some_and(|s| !s.is_running());
         if inner.status == Status::Ready && stopped {
             inner.server = None;
-            inner.status = failed("The model stopped unexpectedly. Choose it again to restart it.");
+            inner.status = failed("The model stopped unexpectedly. Start it again in settings.");
         }
         ModelView {
             name: inner
@@ -102,6 +116,7 @@ impl ModelManager {
                 .as_ref()
                 .and_then(|m| m.file_name())
                 .map(|n| n.to_string_lossy().into_owned()),
+            standard: inner.model.as_ref().is_none_or(|m| self.is_standard(m)),
             status: inner.status.clone(),
         }
     }
@@ -114,19 +129,116 @@ impl ModelManager {
             (Status::Starting, _) => {
                 Err("The model is still starting. Try again soon.".to_string())
             }
-            _ => Err("The AI model isn't running. Check it under AI model.".to_string()),
+            (Status::Downloading { .. } | Status::Checking, _) => {
+                Err("The AI model is still being set up. Try again soon.".to_string())
+            }
+            _ => Err("The AI model isn't running. Check it in settings.".to_string()),
         }
+    }
+
+    fn is_standard(&self, model: &Path) -> bool {
+        // Saved paths are real paths, which start with \\?\.
+        display_path(model) == display_path(&self.standard_path())
+    }
+
+    fn standard_path(&self) -> PathBuf {
+        let folder = &self.models_folder;
+        fs::canonicalize(folder)
+            .unwrap_or_else(|_| folder.clone())
+            .join(self.standard_model.file_name)
+    }
+
+    /// Gets a model running when macbar opens: the saved one, or else the
+    /// standard one.
+    pub fn launch(self: &Arc<Self>) {
+        let saved = self.lock().model.clone();
+        match saved {
+            Some(model) if model.exists() || !self.is_standard(&model) => self.start(),
+            _ => self.set_up_standard(),
+        }
+    }
+
+    /// Downloads the standard model if needed, saves it as the setting and
+    /// starts it. Runs in the background and carries on a paused download.
+    pub fn set_up_standard(self: &Arc<Self>) {
+        let generation = {
+            let mut inner = self.lock();
+            inner.generation += 1;
+            inner.server = None;
+            inner.status = Status::Checking;
+            inner.generation
+        };
+        let manager = Arc::clone(self);
+        thread::spawn(move || {
+            let one_at_a_time = manager
+                .downloading
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let total = manager.standard_model.size;
+            let report = |progress: Progress| {
+                let mut inner = manager.lock();
+                if inner.generation != generation {
+                    return false;
+                }
+                inner.status = match progress {
+                    Progress::Received(received) => Status::Downloading { received, total },
+                    Progress::Checking => Status::Checking,
+                };
+                true
+            };
+            let result = download::fetch(&manager.standard_model, &manager.models_folder, &report);
+            drop(one_at_a_time);
+            let result = match result {
+                Ok(path) => manager.save_and_start(&path, Some(generation)),
+                Err(Stopped::Failed(message)) => Err(message),
+                Err(Stopped::Asked) => return,
+            };
+            if let Err(message) = result {
+                let mut inner = manager.lock();
+                if inner.generation == generation {
+                    inner.status = Status::Failed { message };
+                }
+            }
+        });
+    }
+
+    /// Stops the download but keeps what has arrived.
+    pub fn pause(&self) {
+        let mut inner = self.lock();
+        let total = self.standard_model.size;
+        let received = match inner.status {
+            Status::Downloading { received, .. } => received,
+            Status::Checking => total,
+            _ => return,
+        };
+        inner.generation += 1;
+        inner.status = Status::Paused { received, total };
     }
 
     /// Checks and saves the chosen model, then starts it.
     pub fn choose(self: &Arc<Self>, path: &Path) -> Result<(), String> {
+        self.save_and_start(path, None)
+    }
+
+    /// With a generation, does nothing if something newer has happened since.
+    fn save_and_start(
+        self: &Arc<Self>,
+        path: &Path,
+        generation: Option<u64>,
+    ) -> Result<(), String> {
         let model = check_model_file(path)?;
-        let settings = Settings {
-            model: Some(model.clone()),
-        };
-        storage::write_json(&self.settings_file, &settings)
-            .map_err(|e| format!("Your model setting couldn't be saved: {e}"))?;
-        self.lock().model = Some(model);
+        {
+            let mut inner = self.lock();
+            if generation.is_some_and(|g| g != inner.generation) {
+                return Ok(());
+            }
+            let settings = Settings {
+                model: Some(model.clone()),
+            };
+            storage::write_json(&self.settings_file, &settings)
+                .map_err(|e| format!("Your model setting couldn't be saved: {e}"))?;
+            inner.model = Some(model);
+        }
         self.start();
         Ok(())
     }
@@ -481,20 +593,94 @@ mod tests {
         let settings = temp.path().join("settings.json");
         let fake = temp.path().join("fake.gguf");
         fs::write(&fake, b"nope").unwrap();
-        let manager = ModelManager::load(settings.clone());
+        let manager = manager(temp.path());
         assert!(manager.choose(&fake).is_err());
         assert!(!settings.exists());
-        assert_eq!(manager.view().status, Status::NotChosen);
+        assert!(manager.view().name.is_none());
     }
 
     #[test]
-    fn damaged_settings_are_reported() {
+    fn damaged_settings_fall_back_to_the_standard_model() {
         let temp = tempfile::tempdir().unwrap();
-        let settings = temp.path().join("settings.json");
-        fs::write(&settings, "not json").unwrap();
-        let view = ModelManager::load(settings).view();
+        fs::write(temp.path().join("settings.json"), "not json").unwrap();
+        let view = manager(temp.path()).view();
         assert!(view.name.is_none());
-        assert!(matches!(view.status, Status::Failed { .. }));
+        assert!(view.standard);
+    }
+
+    const CONTENT: &[u8] = b"GGUF stand-in";
+
+    /// Its standard model has an address that can't be reached.
+    fn manager(folder: &Path) -> Arc<ModelManager> {
+        let model = ModelFile {
+            file_name: "standard.gguf",
+            url: "https://127.0.0.1:1/standard.gguf",
+            size: CONTENT.len() as u64,
+            // The SHA-256 of CONTENT.
+            sha256: "5c3c7582af0fd49eaeb426220c1a0e36137c7c83dbe28153af75d115313bf8be",
+        };
+        ModelManager::load(folder.join("settings.json"), folder.join("models"), model)
+    }
+
+    fn wait_for(manager: &ModelManager, wanted: impl Fn(&Status) -> bool) {
+        let started = Instant::now();
+        while !wanted(&manager.view().status) {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{:?}",
+                manager.view()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn the_standard_model_is_saved_and_remembered() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("models")).unwrap();
+        fs::write(temp.path().join("models/standard.gguf"), CONTENT).unwrap();
+        let first = manager(temp.path());
+        assert!(first.view().name.is_none());
+        first.launch();
+        wait_for(&first, |_| temp.path().join("settings.json").exists());
+
+        let view = manager(temp.path()).view();
+        assert_eq!(view.name.as_deref(), Some("standard.gguf"));
+        assert!(view.standard);
+    }
+
+    #[test]
+    fn a_first_launch_downloads_and_can_be_paused() {
+        let temp = tempfile::tempdir().unwrap();
+        let manager = manager(temp.path());
+        manager.launch();
+        wait_for(&manager, |s| matches!(s, Status::Downloading { .. }));
+        assert!(manager.client().is_err());
+        manager.pause();
+        let paused = Status::Paused {
+            received: 0,
+            total: CONTENT.len() as u64,
+        };
+        assert_eq!(manager.view().status, paused);
+        // The old download must not change the status after this.
+        thread::sleep(Duration::from_millis(600));
+        assert_eq!(manager.view().status, paused);
+        manager.set_up_standard();
+        wait_for(&manager, |s| matches!(s, Status::Downloading { .. }));
+        manager.pause();
+    }
+
+    #[test]
+    fn a_missing_model_of_your_own_is_reported_not_replaced() {
+        let temp = tempfile::tempdir().unwrap();
+        let gone = temp.path().join("mine.gguf");
+        let settings = Settings { model: Some(gone) };
+        storage::write_json(&temp.path().join("settings.json"), &settings).unwrap();
+        let manager = manager(temp.path());
+        manager.launch();
+        wait_for(&manager, |s| matches!(s, Status::Failed { .. }));
+        assert!(!manager.view().standard);
+        assert!(!temp.path().join("models").exists());
     }
 
     #[test]

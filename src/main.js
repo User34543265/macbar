@@ -36,7 +36,14 @@ const minSizeInput = document.querySelector("#min-size");
 const maxSizeInput = document.querySelector("#max-size");
 const resultList = document.querySelector("#result-list");
 
+const barProgress = document.querySelector("#bar-progress");
+const setupButton = document.querySelector("#setup-button");
+const downloadView = document.querySelector("#download");
+const downloadProgress = document.querySelector("#download-progress");
+const downloadDetails = document.querySelector("#download-details");
 const modelButton = document.querySelector("#choose-model");
+const standardButton = document.querySelector("#standard-model");
+const advanced = document.querySelector("#advanced");
 const modelName = document.querySelector("#model-name");
 const modelStatus = document.querySelector("#model-status");
 const hotkeyLine = document.querySelector("#hotkey");
@@ -53,6 +60,7 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
 
 let folderCount = 0;
 let modelState = "starting";
+let downloadPercent = 0;
 let searching = false;
 let dialogOpen = false;
 // The id of the plan on screen, or null if there isn't one.
@@ -111,9 +119,14 @@ function updateButtons() {
   filterButton.disabled = !canSearch || !hasFilter;
   clearButton.disabled = searching || !hasFilter;
   requestButton.disabled = searching || requestInput.value.trim() === "";
-  requestInput.placeholder =
-    folderCount === 0 ? "Add a folder in settings to start" : "Find or organize files";
+  requestInput.placeholder = placeholder();
   filterSummary.textContent = summarizeFilters();
+}
+
+function placeholder() {
+  if (modelState === "downloading") return `Downloading the AI model: ${downloadPercent}%`;
+  if (folderCount === 0) return "Add a folder in settings to start";
+  return "Find or organize files";
 }
 
 function summarizeFilters() {
@@ -336,6 +349,16 @@ async function search(request = null) {
   }
 }
 
+const NEEDS_MODEL =
+  "Plain-English requests need the AI model. Check it in settings, or use the filters.";
+const WAITING_MESSAGES = {
+  starting: () =>
+    "The AI model is still starting. Try again in a few seconds, or use the filters.",
+  checking: () => "The AI model is almost ready. Try again soon, or use the filters.",
+  downloading: () =>
+    `The AI model is still downloading (${downloadPercent}%). Until it's ready, use the filters.`,
+};
+
 // Explains what's missing if a request can't be answered yet.
 function ask() {
   if (searching) return;
@@ -351,12 +374,7 @@ function ask() {
     filterDetails.hidden = false;
     filterDetails.open = true;
     showView(answerView);
-    setStatus(
-      statusLine,
-      modelState === "starting"
-        ? "The AI model is still starting. Try again in a few seconds, or use the filters."
-        : "Plain-English requests need the AI model. Check it in settings, or use the filters.",
-    );
+    setStatus(statusLine, WAITING_MESSAGES[modelState]?.() ?? NEEDS_MODEL);
   }
 }
 
@@ -427,21 +445,92 @@ async function removeFolder(path) {
 }
 
 const MODEL_MESSAGES = {
-  not_chosen: "No model chosen. Pick a .gguf file to use one.",
+  downloading: "Downloading the AI model. This only happens once.",
+  checking: "Checking the AI model…",
+  paused: "Download paused.",
   starting: "Starting…",
   ready: "Ready.",
 };
+const SETUP_LABELS = {
+  downloading: "Pause",
+  checking: "Pause",
+  paused: "Resume",
+  failed: "Try again",
+};
 
-function showModel({ name, status }) {
+function showModel({ name, standard, status }) {
+  const previousState = modelState;
   modelState = status.state;
+  showDownload(status);
   updateButtons();
+
+  // A new user needs to see the download, and can add a folder meanwhile.
+  if (modelState === "downloading" && previousState !== "downloading" && !setupShown) {
+    setupShown = true;
+    if (panel.hidden) showView(settingsView);
+  }
+
+  // A model of your own is changed under Advanced instead.
+  const label = standard ? SETUP_LABELS[modelState] : undefined;
+  setupButton.hidden = label === undefined;
+  if (label && setupButton.textContent !== label) setupButton.textContent = label;
+  standardButton.hidden = standard;
+  if (!standard && modelState === "failed" && previousState !== "failed") advanced.open = true;
+
   modelName.hidden = name === null;
-  modelName.textContent = name ?? "";
-  modelButton.textContent = name === null ? "Choose model" : "Change model";
-  const message = status.message ?? MODEL_MESSAGES[status.state];
+  modelName.textContent = `In use: ${name ?? ""}`;
+  const message = status.message ?? MODEL_MESSAGES[modelState];
   // Only write changes, so screen readers don't repeat the same status.
   if (modelStatus.textContent !== message) modelStatus.textContent = message;
-  modelStatus.classList.toggle("error", status.state === "failed");
+  modelStatus.classList.toggle("error", modelState === "failed");
+}
+
+let setupShown = false;
+// Recent amounts, to work out how long is left.
+let samples = [];
+
+function showDownload({ state, received, total }) {
+  const active = state === "downloading";
+  barProgress.hidden = !active;
+  downloadView.hidden = !active && state !== "paused";
+  if (!active) samples = [];
+  if (downloadView.hidden) return;
+
+  // Rounded down, so it never says 100% before it's finished.
+  downloadPercent = Math.floor((received / total) * 100);
+  for (const bar of [barProgress, downloadProgress]) {
+    bar.max = total;
+    bar.value = received;
+  }
+  const gb = (bytes) => (bytes / 1e9).toFixed(2);
+  const parts = [`${downloadPercent}%`, `${gb(received)} of ${gb(total)} GB`];
+  if (active) {
+    samples.push({ time: performance.now(), received });
+    samples = samples.slice(-15);
+    const left = timeLeft(total - received);
+    if (left) parts.push(left);
+  }
+  downloadDetails.textContent = parts.join(" · ");
+}
+
+function timeLeft(bytesLeft) {
+  const [first, last] = [samples[0], samples.at(-1)];
+  const seconds = (last.time - first.time) / 1000;
+  const speed = (last.received - first.received) / seconds;
+  if (seconds < 4) return "";
+  if (speed <= 0) return "waiting for the connection";
+  const minutes = Math.ceil(bytesLeft / speed / 60);
+  if (minutes <= 1) return "less than a minute left";
+  if (minutes < 90) return `about ${minutes} minutes left`;
+  return `about ${Math.round(minutes / 60)} hours left`;
+}
+
+async function runModelCommand(command) {
+  try {
+    showModel(await invoke(command));
+  } catch (error) {
+    setStatus(settingsStatus, String(error), true);
+  }
 }
 
 function showModelError(error) {
@@ -467,6 +556,10 @@ async function watchModel() {
   setTimeout(watchModel, 1000);
 }
 
+setupButton.addEventListener("click", () =>
+  runModelCommand(SETUP_LABELS[modelState] === "Pause" ? "pause_download" : "set_up_model"),
+);
+standardButton.addEventListener("click", () => runModelCommand("set_up_model"));
 modelButton.addEventListener("click", () => withDialog(modelButton, chooseModel));
 addButton.addEventListener("click", () => withDialog(addButton, addFolder));
 approveButton.addEventListener("click", approvePlan);

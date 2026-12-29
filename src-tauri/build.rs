@@ -8,6 +8,8 @@ fn main() {
         "search_files",
         "model_status",
         "choose_model",
+        "set_up_model",
+        "pause_download",
         "read_request",
         "approve_plan",
         "cancel_plan",

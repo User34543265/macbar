@@ -40,6 +40,8 @@
       </button>
     </form>
 
+    <progress id="bar-progress" aria-hidden="true" hidden></progress>
+
     <div id="panel" hidden>
       <div id="panel-content">
         <section id="answer" aria-label="Answer" hidden>
@@ -117,10 +119,22 @@
 
           <div class="section-head">
             <h2>AI model</h2>
-            <button id="choose-model" type="button">Choose model</button>
+            <button id="setup-button" type="button" hidden></button>
           </div>
-          <p id="model-name" hidden></p>
           <p id="model-status" class="muted" role="status"></p>
+          <div id="download" hidden>
+            <progress id="download-progress" aria-label="AI model download"></progress>
+            <p id="download-details" class="muted"></p>
+          </div>
+          <details id="advanced">
+            <summary>Advanced</summary>
+            <p>You don't need to change this. To try a different model, choose a .gguf file.</p>
+            <p id="model-name" class="muted" hidden></p>
+            <div class="actions">
+              <button id="choose-model" type="button">Change model</button>
+              <button id="standard-model" type="button" hidden>Use standard model</button>
+            </div>
+          </details>
 
           <div class="section-head">
             <h2>Last move or rename</h2>

@@ -40,13 +40,21 @@ The app must always work on CPU alone.
 
 ### Local files the app needs
 
-Both folders are ignored by Git:
+Ignored by Git:
 
 - `llama.cpp/b13368/`: the unpacked `llama-b13368-bin-win-cpu-arm64.zip` from the
   llama.cpp releases page (the build behind v1.2.0).
-- `models/`: the `.gguf` model file. Choose it in the app under "AI model".
 
-Check SHA-256 checksums after downloading either one.
+Check its SHA-256 checksum after downloading.
+
+The model is not one of these. On first launch the app downloads its standard model
+to `%LOCALAPPDATA%\io.github.user34543265.macbar\models` and saves it as the setting.
+
+- `src-tauri/src/download.rs` describes the standard model (address, size and
+  SHA-256) and is the only code that uses the internet. To change the standard
+  model, change `STANDARD_MODEL`.
+- Downloads resume, and a file is used only if its fingerprint matches.
+- Choosing another `.gguf` file is optional, under Advanced in settings.
 
 ### Tests
 
