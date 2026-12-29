@@ -786,6 +786,27 @@ mod tests {
         );
     }
 
+    fn score_loose(samples: &str) -> (usize, usize) {
+        with_real_model(|c| requests::tests::score_loose(samples, |r| c.fill_in_filters(r)))
+    }
+
+    #[test]
+    #[ignore = "needs a real model file"]
+    fn real_model_loose_practice_score() {
+        score_loose(include_str!("../eval/loose-practice.json"));
+    }
+
+    /// Like the other final scores: don't tune against it.
+    #[test]
+    #[ignore = "needs a real model file"]
+    fn real_model_loose_final_score() {
+        let (correct, total) = score_loose(include_str!("../eval/loose-final.json"));
+        assert!(
+            correct * 10 >= total * 7,
+            "only {correct} of {total} correct"
+        );
+    }
+
     /// The set to use while improving the instructions.
     #[test]
     #[ignore = "needs a real model file"]

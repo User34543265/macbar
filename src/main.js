@@ -29,6 +29,7 @@ const statusLine = document.querySelector("#status");
 const undoButton = document.querySelector("#undo-button");
 const undoLastButton = document.querySelector("#undo-last");
 
+const similarLine = document.querySelector("#similar");
 const typesInput = document.querySelector("#types");
 const afterInput = document.querySelector("#after");
 const beforeInput = document.querySelector("#before");
@@ -126,7 +127,7 @@ function updateButtons() {
 function placeholder() {
   if (modelState === "downloading") return `Downloading the AI model: ${downloadPercent}%`;
   if (folderCount === 0) return "Add a folder in settings to start";
-  return "Find or organize files";
+  return "Describe a file, or what to organize";
 }
 
 function summarizeFilters() {
@@ -164,6 +165,13 @@ function showFilters(filters) {
   beforeInput.value = filters.modified_before ?? "";
   minSizeInput.value = toMb(filters.min_size_bytes);
   maxSizeInput.value = toMb(filters.max_size_bytes);
+}
+
+// Says which other words were tried, so an odd result makes sense.
+function showSimilar(loose) {
+  const words = loose?.similar ?? [];
+  similarLine.hidden = words.length === 0;
+  similarLine.textContent = `Also tried: ${words.join(", ")}`;
 }
 
 function formatSize(bytes) {
@@ -277,32 +285,51 @@ function clearAnswer() {
 }
 
 function showResults({ files }) {
-  resultList.replaceChildren(
-    ...files.map((file) => {
-      const item = document.createElement("li");
-      const changed =
-        file.modified_ms === null
-          ? "Date unknown"
-          : `Changed ${dateFormat.format(new Date(file.modified_ms))}`;
-      item.append(
-        textLine("file-name", file.name),
-        textLine("file-folder", file.folder),
-        textLine("file-details", `${changed}, ${formatSize(file.size_bytes)}`),
-      );
-      return item;
-    }),
-  );
+  const firstClose = files.findIndex((file) => file.close);
+  const items = files.map((file) => {
+    const item = document.createElement("li");
+    const changed =
+      file.modified_ms === null
+        ? "Date unknown"
+        : `Changed ${dateFormat.format(new Date(file.modified_ms))}`;
+    item.append(
+      textLine("file-name", file.name),
+      textLine("file-folder", file.folder),
+      textLine("file-details", `${changed}, ${formatSize(file.size_bytes)}`),
+    );
+    return item;
+  });
+  // With only close matches, the status line already says so.
+  if (firstClose > 0) {
+    const heading = document.createElement("li");
+    heading.className = "close-heading";
+    heading.textContent = "Close matches";
+    items.splice(firstClose, 0, heading);
+  }
+  resultList.replaceChildren(...items);
 }
 
-function describeResults({ files, total, timed_out, unreadable_folders, unavailable }) {
+const ORDER_NAMES = {
+  newest: "newest first",
+  oldest: "oldest first",
+  largest: "largest first",
+  smallest: "smallest first",
+};
+
+function describeResults({ files, total, timed_out, unreadable_folders, unavailable }, loose) {
   const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
   const notes = [];
-  if (total === 0) {
-    notes.push("No files matched.");
+  const order = ORDER_NAMES[loose?.order ?? "newest"];
+  if (files.length === 0) {
+    notes.push(loose ? "No files matched. Try describing it another way." : "No files matched.");
+  } else if (total === 0) {
+    notes.push(
+      files.length === 1 ? "No exact match, but this is close." : "No exact match, but these are close.",
+    );
   } else if (files.length < total) {
-    notes.push(`Showing the newest ${files.length} of ${count(total, "file")}.`);
+    notes.push(`Showing ${files.length} of ${count(total, "file")}, ${order}.`);
   } else {
-    notes.push(`${count(total, "file")} found, newest first.`);
+    notes.push(`${count(total, "file")} found, ${order}.`);
   }
   if (timed_out) {
     notes.push("The search stopped after 30 seconds, so some files may be missing.");
@@ -316,14 +343,16 @@ function describeResults({ files, total, timed_out, unreadable_folders, unavaila
   return notes.join(" ");
 }
 
-// With a request, the model fills in the filters first. Either way, the search
-// uses exactly what the filter boxes show.
+// With a request, the model fills in the filters first, and the search is
+// forgiving. Searching from the filter boxes matches exactly what they show.
 async function search(request = null) {
   searching = true;
   updateButtons();
   clearAnswer();
+  if (request === null) showSimilar(null);
   showView(answerView);
   try {
+    let filters = null;
     if (request !== null) {
       filterDetails.hidden = true;
       filterDetails.open = false;
@@ -333,13 +362,16 @@ async function search(request = null) {
         showPlan(reply.plan);
         return;
       }
-      showFilters(reply.filters);
+      filters = reply.filters;
+      showFilters(filters);
+      showSimilar(filters.loose);
       filterDetails.hidden = false;
     }
     setStatus(statusLine, "Searching…");
-    const results = await invoke("search_files", { filters: readFilters() });
+    filters ??= readFilters();
+    const results = await invoke("search_files", { filters });
     showResults(results);
-    setStatus(statusLine, describeResults(results));
+    setStatus(statusLine, describeResults(results, filters.loose));
   } catch (error) {
     setStatus(statusLine, String(error), true);
   } finally {

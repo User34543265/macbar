@@ -6,6 +6,7 @@ mod apply;
 mod corner;
 mod download;
 mod folders;
+mod loose;
 mod model;
 mod organize;
 mod plan;
@@ -166,7 +167,7 @@ enum Reply {
     Plan { plan: PlanView },
 }
 
-/// Has the model turn a few words into search filters.
+/// Has the model turn a few words into exact filters, for organizing.
 fn read_filters(client: &Client, words: &str) -> Result<Filters, String> {
     let today = requests::today()?;
     let answer = client.fill_in_filters(&requests::prepare(words, today)?)?;
@@ -226,7 +227,11 @@ fn read_reply(client: &Client, roots: &[PathBuf], request: &str) -> Result<Read,
             return planner.plan(&task, &read_files).map(Read::Plan);
         }
     }
-    read_filters(client, request).map(Read::Search)
+    let today = requests::today()?;
+    let answer = client.fill_in_filters(&requests::prepare(request, today)?)?;
+    let filters = requests::to_loose_filters(&answer, request, today);
+    filters.clone().validate()?;
+    Ok(Read::Search(filters))
 }
 
 /// The Approve button. It sends only the id of the plan on screen, so the page

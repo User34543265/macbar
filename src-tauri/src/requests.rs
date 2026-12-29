@@ -4,6 +4,7 @@
 //! out the exact dates, sizes and file types, and drops anything the request
 //! didn't mention. The model can do nothing except fill in these filters.
 
+use crate::loose;
 use crate::search::{Filters, parse_date};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -55,22 +56,23 @@ when: when the file was changed. Use any_time unless the request mentions a time
 - between also needs from, to, or both, as YYYY-MM-DD. For since or after, give only from. For before or older than, give only to.
 min_size: only for bigger than, larger than or over a size.
 max_size: only for smaller than, less than or under a size.
-For a size range, give min_size and max_size. That is a size, not a time, so when stays any_time.";
+For a size range, give min_size and max_size. That is a size, not a time, so when stays any_time.
+similar: up to 5 other single words that the file's name might use instead of the topic words, such as cv for resume. Leave it out if there is no topic, or no such words.";
 
 /// Worked examples, shown to the model as earlier turns of the conversation.
 /// None of them are in the eval files.
 const EXAMPLES: &[(&str, &str)] = &[
     (
         "my holiday pictures from last month",
-        r#"{"name_words":["holiday"],"types":["photo"],"when":"last_month"}"#,
+        r#"{"name_words":["holiday"],"types":["photo"],"when":"last_month","similar":["vacation","trip","travel"]}"#,
     ),
     (
         "electricity bill",
-        r#"{"name_words":["electricity","bill"],"types":[],"when":"any_time"}"#,
+        r#"{"name_words":["electricity","bill"],"types":[],"when":"any_time","similar":["energy","power","statement"]}"#,
     ),
     (
         "garden PDFs",
-        r#"{"name_words":["garden"],"types":["pdf"],"when":"any_time"}"#,
+        r#"{"name_words":["garden"],"types":["pdf"],"when":"any_time","similar":["plant","yard"]}"#,
     ),
     (
         "old map photocopy",
@@ -86,7 +88,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "sketches from last week",
-        r#"{"name_words":["sketches"],"types":[],"when":"last_week"}"#,
+        r#"{"name_words":["sketches"],"types":[],"when":"last_week","similar":["drawing","draft"]}"#,
     ),
     (
         "contract for the garage from 2021",
@@ -106,7 +108,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "history essay slideshow",
-        r#"{"name_words":["history","essay"],"types":["presentation"],"when":"any_time"}"#,
+        r#"{"name_words":["history","essay"],"types":["presentation"],"when":"any_time","similar":["paper","assignment"]}"#,
     ),
     (
         "text files I edited yesterday",
@@ -122,7 +124,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "recipes since April 9",
-        r#"{"name_words":["recipes"],"types":[],"when":"between","from":"2026-04-09"}"#,
+        r#"{"name_words":["recipes"],"types":[],"when":"between","from":"2026-04-09","similar":["cooking","meal"]}"#,
     ),
     (
         "anything I edited before 2018",
@@ -152,6 +154,34 @@ const TYPE_WORDS: &[&str] = &[
     "video",
     "word",
 ];
+
+/// More words like that, used only by loose searches.
+const LOOSE_TYPE_WORDS: &[&str] = &[
+    "clip",
+    "deck",
+    "excel",
+    "footage",
+    "jpg",
+    "movie",
+    "pdf",
+    "pic",
+    "png",
+    "recording",
+    "zip",
+];
+
+/// Whether a word such as "sheet" or "clip" describes this kind of file.
+pub fn describes_type(word: &str, extension: &str) -> bool {
+    let kind = match word {
+        "sheet" => "spreadsheet",
+        "slide" | "slideshow" | "deck" => "presentation",
+        "pic" | "selfie" | "scan" => "photo",
+        "clip" | "movie" | "film" | "footage" => "video",
+        "song" | "recording" | "track" => "audio",
+        other => other,
+    };
+    endings(kind, "").is_some_and(|list| list.iter().any(|e| e == extension))
+}
 
 /// The whole conversation to send: instructions, examples, then the request.
 pub fn conversation(prepared_request: &str) -> Value {
@@ -187,6 +217,7 @@ pub fn answer_schema() -> Value {
             "to": date,
             "min_size": size,
             "max_size": size,
+            "similar": { "type": "array", "maxItems": 5, "items": { "type": "string", "maxLength": 25 } },
         }
     })
 }
@@ -318,13 +349,58 @@ struct Answer {
     to: Option<String>,
     min_size: Option<String>,
     max_size: Option<String>,
+    /// Only used by loose searches.
+    #[serde(default)]
+    similar: Vec<String>,
 }
 
 /// Converts the model's answer into filters, which are checked again by
 /// `Filters::validate` before any search.
 pub fn to_filters(answer: &str, request: &str, today: Date) -> Result<Filters, String> {
-    let mut answer: Answer = serde_json::from_str(answer)
+    let answer = serde_json::from_str(answer)
         .map_err(|_| "The model gave an answer macbar can't use. Try rewording.".to_string())?;
+    build(answer, request, today)
+}
+
+/// Like `to_filters`, but for searching only. It fills in or ignores whatever
+/// isn't clear instead of asking for more details.
+pub fn to_loose_filters(answer: &str, request: &str, today: Date) -> Filters {
+    let answer: Option<Answer> = serde_json::from_str(answer).ok();
+    let mut similar = Vec::new();
+    let mut filters = Filters::default();
+    if let Some(mut answer) = answer {
+        similar = std::mem::take(&mut answer.similar);
+        // The model may have corrected a typing mistake, which `build` drops
+        // because that word isn't in the request.
+        let typed = request.to_lowercase();
+        let corrected = answer.name_words.iter().map(|w| w.to_lowercase());
+        similar.extend(corrected.filter(|w| !typed.contains(w)));
+        if !loose::mentions_time(request) || date_range(&answer, today).is_err() {
+            answer.when = When::AnyTime;
+        }
+        filters = build(answer, request, today).unwrap_or_default();
+    }
+    let has_type = !filters.extensions.is_empty();
+    let plain = |word: &str| {
+        let short = singular(word);
+        let is_type =
+            has_type && (TYPE_WORDS.contains(&short) || LOOSE_TYPE_WORDS.contains(&short));
+        let skip = FILLER_WORDS.contains(&word) || FILLER_WORDS.contains(&short) || is_type;
+        (!skip).then(|| short.to_string())
+    };
+    let mut filters = loose::loosen(filters, &similar, request, today, plain);
+    let backwards =
+        |from: &Option<String>, to: &Option<String>| from.is_some() && to.is_some() && from > to;
+    if backwards(&filters.modified_after, &filters.modified_before) {
+        std::mem::swap(&mut filters.modified_after, &mut filters.modified_before);
+    }
+    if filters.min_size_bytes > filters.max_size_bytes && filters.max_size_bytes.is_some() {
+        std::mem::swap(&mut filters.min_size_bytes, &mut filters.max_size_bytes);
+    }
+    filters
+}
+
+fn build(mut answer: Answer, request: &str, today: Date) -> Result<Filters, String> {
     let request = request.to_lowercase();
     if let Some(when) = stated_time(&request) {
         answer.when = when;
@@ -382,6 +458,7 @@ pub fn to_filters(answer: &str, request: &str, today: Date) -> Result<Filters, S
         modified_before: to.map(|d| d.to_string()),
         min_size_bytes: mentioned_size(min_size.as_deref(), &request)?,
         max_size_bytes: mentioned_size(max_size.as_deref(), &request)?,
+        loose: None,
     })
 }
 
@@ -943,6 +1020,7 @@ pub mod tests {
                 modified_before: self.to.clone(),
                 min_size_bytes: self.min.as_deref().map(|s| parse_size(s).unwrap()),
                 max_size_bytes: self.max.as_deref().map(|s| parse_size(s).unwrap()),
+                loose: None,
             }
         }
     }
@@ -951,6 +1029,47 @@ pub mod tests {
         filters.name_words.sort();
         filters.extensions.sort();
         filters
+    }
+
+    #[derive(Deserialize)]
+    struct LooseSample {
+        request: String,
+        want: Vec<String>,
+    }
+
+    /// Searches made-up files with each loose request. It's correct if the
+    /// first result is one that was wanted, and the rest are in the first five.
+    pub fn score_loose(file: &str, ask: impl Fn(&str) -> Result<String, String>) -> (usize, usize) {
+        let files = crate::search::tests::made_up_files();
+        let samples: Vec<LooseSample> = serde_json::from_str(file).unwrap();
+        let mut correct = 0;
+        for sample in &samples {
+            let started = std::time::Instant::now();
+            let answer = ask(&prepare(&sample.request, test_day()).unwrap()).unwrap_or_default();
+            let seconds = started.elapsed().as_secs_f32();
+            let filters = to_loose_filters(&answer, &sample.request, test_day());
+            let found = files.search(filters.clone());
+            let passed = found.first().is_some_and(|f| sample.want.contains(f))
+                && sample
+                    .want
+                    .iter()
+                    .all(|w| found.iter().take(5).any(|f| f == w));
+            correct += usize::from(passed);
+            let word = if passed { "PASS" } else { "MISS" };
+            println!(
+                "{word} {seconds:.1}s  {}  ->  {:?}",
+                sample.request,
+                &found[..found.len().min(5)]
+            );
+            if !passed {
+                println!(
+                    "  model: {answer}\n  filters: {filters:?}\n  wanted: {:?}",
+                    sample.want
+                );
+            }
+        }
+        println!("SCORE {correct} of {}", samples.len());
+        (correct, samples.len())
     }
 
     /// Prints every answer and returns (correct, total). A request only counts

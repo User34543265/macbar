@@ -83,7 +83,12 @@ pub fn route(request: &str) -> Result<Route, String> {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
-    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    // "the slides I made" and "how do I make bread" describe a file.
+    let after_i = |i: usize| i > 0 && words[i - 1] == "i";
+    let has = |list: &[&str]| {
+        let mut words = words.iter().enumerate();
+        words.any(|(i, w)| list.contains(w) && !after_i(i))
+    };
     let first = words
         .iter()
         .find(|w| !["please", "can", "could", "you", "macbar"].contains(w));
@@ -269,6 +274,15 @@ fn mentioned_words(request: &str, text: &str) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn describing_what_you_did_is_still_a_search() {
+        for request in ["how do I make lasagna", "something I put together in May"] {
+            assert_eq!(route(request), Ok(Route::Find), "{request}");
+        }
+        let request = "I want to move invoices into Billing";
+        assert_eq!(route(request), Ok(Route::Organize));
+    }
 
     #[test]
     fn searches_never_reach_the_organizing_instructions() {

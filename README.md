@@ -14,7 +14,7 @@ It's a small bar in the corner of the screen that a hotkey shows or hides.
 
 ## What you can ask
 
-- **Find:** "PDFs about taxes from last month"
+- **Find:** "PDFs about taxes from last month", or just "that tax thing from the charity"
 - **Move:** "move invoices into Billing"
 - **Rename:** "rename the IMG photos to Lake Trip"
 - **Create a folder:** "create a folder called Receipts"
@@ -32,10 +32,14 @@ It's a small bar in the corner of the screen that a hotkey shows or hides.
    you gave.
 2. Rust checks the form, works out exact dates and sizes, and searches the folders
    you chose.
-3. For a search, you see the newest matches and the filters used, which you can
-   change. The filters also work on their own, without a model.
-4. To organize, Rust builds the exact list of changes. Nothing happens until you
-   approve it, and each step is logged so it can be undone.
+3. A search is forgiving. It allows for typing mistakes, similar words ("cv" finds
+   a resume), rough dates ("a few weeks ago") and one wrong detail. Files that only
+   nearly fit are listed separately as close matches.
+4. You also see the filters used, which you can change. The filters match exactly,
+   and work on their own without a model.
+5. To organize, Rust builds the exact list of changes. Nothing happens until you
+   approve it, and each step is logged so it can be undone. This never uses the
+   forgiving matching, so a loose guess can't move a file.
 
 ## Safety
 
@@ -65,7 +69,18 @@ on it to behave. The Rust code sets the limits:
 
 Measured on a Snapdragon X Plus laptop with 16 GB of memory.
 
-**Finding files.** A request counts as correct only if every filter is exactly right.
+**Loose descriptions.** Each request searches a list of 46 made-up files. It counts
+as correct if a wanted file comes first and any others are in the first five.
+
+| Version | Correct |
+| --- | --- |
+| First | 16 of 20 |
+| After showing partial matches, with 20 new requests | 20 of 20 |
+
+A real PC has far more files, so expect more unrelated results there.
+
+**Exact filters.** Here a request counts as correct only if every filter
+is exactly right.
 Each score uses 20 requests that weren't used for tuning.
 
 | Version | Correct |
@@ -80,7 +95,8 @@ spreadsheet" searched for every spreadsheet. The requests are in
 **Organizing.** A separate set of 20 requests scored 20 of 20. All of these
 requests were written for this project, so other people's wording may do worse.
 
-**CPU or GPU.** Median of 8 requests, in the slower of two runs:
+**CPU or GPU.** Median of 8 requests, in the slower of two runs. This was measured
+before the model also suggested similar words, which makes requests a little slower:
 
 | | CPU | Adreno GPU (OpenCL) |
 | --- | --- | --- |

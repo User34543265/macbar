@@ -242,6 +242,11 @@ label {
   overflow-wrap: anywhere;
 }
 
+#result-list .close-heading {
+  color: var(--muted);
+  font-weight: 600;
+}
+
 .file-name {
   display: block;
   font-weight: 600;

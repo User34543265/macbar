@@ -68,6 +68,18 @@ to `%LOCALAPPDATA%\io.github.user34543265.macbar\models` and saves it as the set
   improvements. Main weakness: it can still drop a topic word from short requests,
   such as "budget spreadsheet".
 
+### Finding files
+
+- A plain-English search is forgiving; the filter boxes and organizing are exact.
+  Never use `loose.rs` for a request that changes files.
+- `requests.rs` turns the model's answer into filters. `to_filters` is exact, for
+  organizing. `to_loose_filters` is for searches and never asks for more details.
+- `loose.rs` handles similar words, typing mistakes, rough dates and sorting.
+  `Query::fit` in `search.rs` ranks files as exact, close or partial.
+- `eval/loose-practice.json` is for tuning and `loose-final.json` for the reported
+  score, both against the made-up files in `loose-files.json`. In December 2026: 16
+  of 20 at first, then 20 of 20 on new requests after improvements.
+
 ## Window
 
 - A frameless bar docked bottom-right, always on top, and hidden from the taskbar

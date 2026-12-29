@@ -16,7 +16,7 @@
         autocomplete="off"
         spellcheck="false"
         aria-label="Ask macbar"
-        placeholder="Find or organize files"
+        placeholder="Describe a file, or what to organize"
       />
       <button id="request-button" class="icon" type="submit" aria-label="Search" title="Search">
         <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -52,6 +52,7 @@
 
           <details id="filters">
             <summary>Filters<span id="filter-summary"></span></summary>
+            <p id="similar" class="muted" hidden></p>
             <form id="filter-form">
               <div>
                 <label for="words">Words in the name</label>
