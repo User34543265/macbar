@@ -5,7 +5,7 @@ entirely on your own computer, so your requests and file names never leave it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/organize-dark.png">
-  <img src="docs/organize-light.png" width="440" alt="macbar with the request 'move invoices into Billing'. It lists a new folder and two files to move, with Cancel and Approve buttons and the note 'Nothing changes until you approve'.">
+  <img src="docs/organize-light.png" width="440" alt="macbar with the request 'move invoices into Billing'. Under the heading 'Needs your approval' it lists a new folder and two files to move, with Cancel and Approve buttons and the note 'Nothing changes until you approve'.">
 </picture>
 
 macbar is a Windows on Arm desktop app built with [Tauri](https://tauri.app)
@@ -20,9 +20,20 @@ It's a small bar in the corner of the screen that a hotkey shows or hides.
 - **Create a folder:** "create a folder called Receipts"
 - **Undo:** "undo" puts back the last move or rename
 
+Not sure what to type? The start screen has examples to click. Every step after that
+is labeled, with **Stop** while macbar is thinking and **Back** once it has answered.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png">
-  <img src="docs/search-light.png" width="440" alt="macbar with the request 'PDFs about taxes from last month'. It shows the filters it used and two matching files.">
+  <img src="docs/search-light.png" width="440" alt="macbar with the request 'PDFs about taxes from last month'. It shows two matching files, with the filters it used in a line below them.">
+</picture>
+
+If macbar can't do something, it says why and, where it can, suggests the closest
+thing it can do:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/suggest-dark.png">
+  <img src="docs/suggest-light.png" width="440" alt="macbar with the request 'delete old invoices'. It says macbar can't delete files, and offers two buttons: 'Find old invoices' and 'Move invoices into &quot;To delete&quot;'.">
 </picture>
 
 ## How it works
@@ -35,11 +46,13 @@ It's a small bar in the corner of the screen that a hotkey shows or hides.
 3. A search is forgiving. It allows for typing mistakes, similar words ("cv" finds
    a resume), rough dates ("a few weeks ago") and one wrong detail. Files that only
    nearly fit are listed separately as close matches.
-4. You also see the filters used, which you can change. The filters match exactly,
+4. You can change the filters it used under **Adjust filters**. These match exactly,
    and work on their own without a model.
 5. To organize, Rust builds the exact list of changes. Nothing happens until you
    approve it, and each step is logged so it can be undone. This never uses the
    forgiving matching, so a loose guess can't move a file.
+6. Suggestions come from fixed rules in Rust, not from the model. Choosing one is the
+   same as typing it, so changes still need your approval.
 
 ## Safety
 
@@ -167,6 +180,8 @@ npm test -- -- --ignored --nocapture real_model_final_score
 ## Limits
 
 - It searches file names, types, dates and sizes, not the text inside files.
+- Words such as "old" and "recent" work for finding files, but are too vague for
+  moving or renaming them.
 - One plan can change up to 200 files, and can't combine requests such as "photos
   and invoices".
 - It runs only on Windows on Arm, and there is no installer yet.
