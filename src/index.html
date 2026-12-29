@@ -28,6 +28,15 @@
 
     <progress id="bar-progress" aria-hidden="true" hidden></progress>
 
+    <header id="step" hidden>
+      <button id="back-button" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5 6.5 10l5.5 5.5" /></svg>
+        Back
+      </button>
+      <h1 id="step-title" role="status"></h1>
+      <button id="stop-button" type="button" hidden>Stop</button>
+    </header>
+
     <div id="panel" hidden>
       <div id="panel-content">
         <section id="start" aria-label="Start" hidden>
@@ -50,8 +59,10 @@
             <button id="undo-button" type="button" hidden>Undo</button>
           </div>
 
+          <ul id="result-list" aria-label="Files found"></ul>
+
           <details id="filters">
-            <summary>Filters<span id="filter-summary"></span></summary>
+            <summary>Adjust filters<span id="filter-summary"></span></summary>
             <p id="similar" class="muted" hidden></p>
             <form id="filter-form">
               <div>
@@ -90,8 +101,6 @@
               </div>
             </form>
           </details>
-
-          <ul id="result-list" aria-label="Files found"></ul>
         </section>
 
         <section id="plan" aria-labelledby="plan-title" hidden>

@@ -469,43 +469,65 @@ struct Pending {
 /// Holds the one plan that is waiting for an answer.
 #[derive(Default)]
 pub struct PlanStore {
-    inner: Mutex<(u64, Option<Pending>)>,
+    inner: Mutex<Waiting>,
+}
+
+#[derive(Default)]
+struct Waiting {
+    /// Goes up with each request or cancel, so a request the user stopped
+    /// can't put a plan on screen later.
+    request: u64,
+    last_id: u64,
+    plan: Option<Pending>,
 }
 
 impl PlanStore {
-    /// Keeps a plan and returns what to show. It replaces any earlier plan.
-    pub fn propose(&self, plan: Plan) -> PlanView {
+    /// Call when a request comes in. It drops any earlier plan and returns a
+    /// ticket for `propose`.
+    pub fn begin(&self) -> u64 {
         let mut inner = self.lock();
-        inner.0 += 1;
+        inner.plan = None;
+        inner.request += 1;
+        inner.request
+    }
+
+    /// Keeps a plan and returns what to show, unless its request was stopped
+    /// or replaced in the meantime.
+    pub fn propose(&self, ticket: u64, plan: Plan) -> Result<PlanView, String> {
+        let mut inner = self.lock();
+        if inner.request != ticket {
+            return Err("Stopped.".to_string());
+        }
+        inner.last_id += 1;
         let view = PlanView {
-            id: inner.0,
+            id: inner.last_id,
             title: plan.title.clone(),
             steps: plan.steps.iter().map(Step::view).collect(),
             skipped: plan.skipped.clone(),
         };
-        inner.1 = Some(Pending {
+        inner.plan = Some(Pending {
             id: view.id,
             plan,
             made: Instant::now(),
         });
-        view
+        Ok(view)
     }
 
     /// Hands over the plan the user approved. Each plan works once, and only
     /// if it is still the one on screen.
     pub fn approve(&self, id: u64) -> Result<Plan, String> {
         let mut inner = self.lock();
-        match inner.1.take_if(|p| p.id == id) {
+        match inner.plan.take_if(|p| p.id == id) {
             Some(p) if p.made.elapsed() < PLAN_LIFETIME => Ok(p.plan),
             _ => Err("That plan is no longer valid. Ask again to get a new one.".to_string()),
         }
     }
 
     pub fn cancel(&self) {
-        self.lock().1 = None;
+        self.begin();
     }
 
-    fn lock(&self) -> MutexGuard<'_, (u64, Option<Pending>)> {
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -790,19 +812,36 @@ mod tests {
         let (_temp, docs) = fixture(&["tax.pdf"]);
         let store = PlanStore::default();
         let plan = move_to(&docs, "tax", "New", None).unwrap();
-        let first = store.propose(plan.clone()).id;
-        let second = store.propose(plan.clone()).id;
+        let propose = |plan: &Plan| store.propose(store.begin(), plan.clone()).unwrap().id;
+        let first = propose(&plan);
+        let second = propose(&plan);
         assert!(store.approve(first).is_err());
         assert!(store.approve(second + 1).is_err());
         assert_eq!(store.approve(second), Ok(plan.clone()));
         assert!(store.approve(second).is_err());
 
-        let cancelled = store.propose(plan.clone()).id;
+        let cancelled = propose(&plan);
         store.cancel();
         assert!(store.approve(cancelled).is_err());
 
-        let old = store.propose(plan).id;
-        store.lock().1.as_mut().unwrap().made -= PLAN_LIFETIME;
+        let old = propose(&plan);
+        store.lock().plan.as_mut().unwrap().made -= PLAN_LIFETIME;
         assert!(store.approve(old).is_err());
+    }
+
+    #[test]
+    fn a_stopped_request_cannot_bring_up_a_plan_later() {
+        let (_temp, docs) = fixture(&["tax.pdf"]);
+        let store = PlanStore::default();
+        let plan = move_to(&docs, "tax", "New", None).unwrap();
+        let stopped = store.begin();
+        store.cancel();
+        assert!(store.propose(stopped, plan.clone()).is_err());
+
+        // A slow, older request must not replace the newer one's plan.
+        let (slow, newer) = (store.begin(), store.begin());
+        let shown = store.propose(newer, plan.clone()).unwrap().id;
+        assert!(store.propose(slow, plan.clone()).is_err());
+        assert_eq!(store.approve(shown), Ok(plan));
     }
 }

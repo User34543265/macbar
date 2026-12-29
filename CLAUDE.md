@@ -89,6 +89,10 @@ to `%LOCALAPPDATA%\io.github.user34543265.macbar\models` and saves it as the set
   opens a start screen with examples, and it closes again when you type, press
   Escape or switch to another program. Other panels close after 45 seconds without
   activity, except a plan waiting for approval.
+- A line under the bar names the step: Thinking, Results, Needs your approval,
+  Done. Back leads to the previous screen and keeps the request in the bar. Going
+  back from a plan cancels it. Stop ignores the answer when it arrives, and
+  `PlanStore` refuses a plan from a request that was stopped.
 - `Folders` and `Settings` are always at the bottom of the open panel, except while
   a plan is waiting.
 - Hotkey: Ctrl+Shift+Space. Only one copy of macbar runs at a time.

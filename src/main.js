@@ -3,6 +3,10 @@ const { invoke } = window.__TAURI__.core;
 const bar = document.querySelector("#bar");
 const requestInput = document.querySelector("#request");
 const requestButton = document.querySelector("#request-button");
+const stepBar = document.querySelector("#step");
+const stepTitle = document.querySelector("#step-title");
+const backButton = document.querySelector("#back-button");
+const stopButton = document.querySelector("#stop-button");
 const nav = document.querySelector("#nav");
 const foldersButton = document.querySelector("#folders-button");
 const settingsButton = document.querySelector("#settings-button");
@@ -81,14 +85,21 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
 let folderCount = 0;
 let modelState = "starting";
 let downloadPercent = 0;
+// True while macbar reads a request, searches or makes changes.
 let searching = false;
+// Changes can't be stopped halfway, so there is no Stop button for them.
+let changing = false;
+// Goes up when a request starts or is stopped, so late answers are ignored.
+let run = 0;
 let dialogOpen = false;
 // The id of the plan on screen, or null if there isn't one.
 let planId = null;
 
 // The window is only the bar until there's something to show.
 function showView(view) {
+  if (searching && !changing && view !== answerView) stopThinking();
   if (view !== planView) dropPlan();
+  if (view === null || view === startView) backTo = startView;
   planView.hidden = view !== planView;
   answerView.hidden = view !== answerView;
   startView.hidden = view !== startView;
@@ -100,11 +111,67 @@ function showView(view) {
   panel.scrollTop = 0;
   foldersButton.setAttribute("aria-pressed", String(view === foldersView));
   settingsButton.setAttribute("aria-pressed", String(view === settingsView));
+  showStep();
   if (view !== startView) setStatus(startStatus, "");
   if (view !== foldersView) setStatus(foldersStatus, "");
   if (view !== settingsView) setStatus(settingsStatus, "");
   fitWindow();
   restartIdleTimer();
+}
+
+// Where the Back button leads.
+let backTo = startView;
+// The step the answer screen is showing, such as "Results".
+let answerStep = "";
+
+function currentView() {
+  const views = [startView, answerView, planView, foldersView, settingsView];
+  return panel.hidden ? null : views.find((view) => !view.hidden);
+}
+
+// The line under the bar that says where you are.
+function showStep() {
+  const titles = new Map([
+    [answerView, answerStep],
+    [planView, changing ? "Making the changes…" : "Needs your approval"],
+    [foldersView, "Folders"],
+    [settingsView, "Settings"],
+  ]);
+  const view = currentView();
+  const title = titles.get(view) ?? "";
+  stepBar.hidden = title === "";
+  stepBar.classList.toggle("busy", searching);
+  stepBar.classList.toggle("waiting", view === planView);
+  if (stepTitle.textContent !== title) stepTitle.textContent = title;
+  backButton.hidden = searching;
+  stopButton.hidden = !searching || changing;
+}
+
+function showAnswer(step) {
+  answerStep = step;
+  showView(answerView);
+}
+
+function openScreen(view) {
+  const current = currentView();
+  if (current === answerView) backTo = answerView;
+  else if (current !== foldersView && current !== settingsView) backTo = startView;
+  showView(view);
+}
+
+// The request stays in the bar, ready to change.
+function goBack() {
+  const view = backTo;
+  backTo = startView;
+  showView(view);
+  if (view !== settingsView) requestInput.focus();
+}
+
+function stopThinking() {
+  run += 1;
+  searching = false;
+  invoke("cancel_plan").catch(console.error);
+  updateButtons();
 }
 
 function showStart() {
@@ -127,6 +194,7 @@ function fitWindow() {
   const height =
     bar.offsetHeight +
     (panel.hidden ? 0 : panelContent.offsetHeight + border) +
+    stepBar.offsetHeight +
     nav.offsetHeight;
   if (height === sentHeight) return;
   sentHeight = height;
@@ -287,36 +355,50 @@ async function approvePlan() {
   approveButton.disabled = true;
   cancelButton.disabled = true;
   searching = true;
+  changing = true;
   updateButtons();
+  showStep();
   try {
     const { message, problems, can_undo } = await invoke("approve_plan", { id });
-    showMessage(message, problems.length > 0);
+    const allDone = problems.length === 0;
+    showMessage(allDone ? "Done" : "Partly done", message, !allDone);
     undoButton.hidden = !can_undo;
     resultList.replaceChildren(...problems.map(problemItem));
+    // Ready for the next request.
+    if (allDone) requestInput.value = "";
   } catch (error) {
-    showMessage(String(error), true);
+    showMessage(NOT_DONE, String(error), true);
   } finally {
     cancelButton.disabled = false;
     searching = false;
+    changing = false;
     updateButtons();
+    showStep();
     restartIdleTimer();
   }
 }
 
+const NOT_DONE = "That didn't work";
+
 // Shows what undoing would change. Nothing happens until that's approved too.
 async function undoLast() {
   if (searching) return;
+  const from = currentView();
   try {
-    showPlan(await invoke("plan_undo"));
+    const plan = await invoke("plan_undo");
+    backTo = from === settingsView || from === answerView ? from : startView;
+    showPlan(plan);
   } catch (error) {
-    showMessage(String(error), true);
+    showMessage(NOT_DONE, String(error), true);
+    if (from === settingsView) backTo = settingsView;
   }
 }
 
-function showMessage(message, isError = false) {
+function showMessage(step, message, isError = false) {
   clearAnswer();
   filterDetails.hidden = true;
-  showView(answerView);
+  backTo = startView;
+  showAnswer(step);
   setStatus(statusLine, message, isError);
   requestInput.focus();
 }
@@ -388,19 +470,26 @@ function describeResults({ files, total, timed_out, unreadable_folders, unavaila
 // With a request, the model fills in the filters first, and the search is
 // forgiving. Searching from the filter boxes matches exactly what they show.
 async function search(request = null) {
+  run += 1;
+  const thisRun = run;
+  const wasStopped = () => thisRun !== run;
   searching = true;
   updateButtons();
   clearAnswer();
   if (request === null) showSimilar(null);
-  showView(answerView);
+  backTo = startView;
+  filterDetails.open = false;
+  showAnswer("Thinking…");
+  let step = NOT_DONE;
   try {
     let filters = null;
     if (request !== null) {
       filterDetails.hidden = true;
-      filterDetails.open = false;
       setStatus(statusLine, "Reading your request…");
       const reply = await invoke("read_request", { request });
+      if (wasStopped()) return;
       if (reply.kind === "plan") {
+        searching = false;
         showPlan(reply.plan);
         return;
       }
@@ -409,17 +498,23 @@ async function search(request = null) {
       showSimilar(filters.loose);
       filterDetails.hidden = false;
     }
-    setStatus(statusLine, "Searching…");
+    setStatus(statusLine, "Looking through your folders…");
     filters ??= readFilters();
     const results = await invoke("search_files", { filters });
+    if (wasStopped()) return;
+    step = results.files.length === 0 ? "No results" : "Results";
     showResults(results);
     setStatus(statusLine, describeResults(results, filters.loose));
   } catch (error) {
-    setStatus(statusLine, String(error), true);
+    if (!wasStopped()) setStatus(statusLine, String(error), true);
   } finally {
-    searching = false;
-    updateButtons();
-    restartIdleTimer();
+    if (!wasStopped()) {
+      searching = false;
+      answerStep = step;
+      updateButtons();
+      showStep();
+      restartIdleTimer();
+    }
   }
 }
 
@@ -447,7 +542,8 @@ function ask() {
     clearAnswer();
     filterDetails.hidden = false;
     filterDetails.open = true;
-    showView(answerView);
+    backTo = startView;
+    showAnswer("The AI model isn't ready");
     setStatus(statusLine, WAITING_MESSAGES[modelState]?.() ?? NEEDS_MODEL);
   }
 }
@@ -661,19 +757,21 @@ exampleList.append(
 approveButton.addEventListener("click", approvePlan);
 undoButton.addEventListener("click", undoLast);
 undoLastButton.addEventListener("click", undoLast);
-cancelButton.addEventListener("click", () => {
-  showView(null);
-  requestInput.focus();
+cancelButton.addEventListener("click", goBack);
+backButton.addEventListener("click", goBack);
+stopButton.addEventListener("click", goBack);
+filterDetails.addEventListener("toggle", () => {
+  if (filterDetails.open) filterDetails.scrollIntoView({ block: "nearest" });
 });
 quitButton.addEventListener("click", () => invoke("quit"));
-// Pressing the one that's open goes back to the start.
+// Pressing the one that's open goes back.
 for (const [button, view] of [
   [foldersButton, foldersView],
   [settingsButton, settingsView],
 ]) {
   button.addEventListener("click", () => {
-    if (view.hidden) showView(view);
-    else showStart();
+    if (view.hidden) openScreen(view);
+    else goBack();
   });
 }
 bar.addEventListener("input", () => {

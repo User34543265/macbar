@@ -192,7 +192,7 @@ async fn read_request(
     plans: State<'_, PlanStore>,
 ) -> Result<Reply, String> {
     // A new request replaces any plan still waiting for an answer.
-    plans.cancel();
+    let ticket = plans.begin();
     let client = models.client()?;
     let roots = store.roots();
     let work = move || read_reply(&client, &roots, &request);
@@ -202,7 +202,7 @@ async fn read_request(
     Ok(match reply {
         Read::Search(filters) => Reply::Search { filters },
         Read::Plan(plan) => Reply::Plan {
-            plan: plans.propose(plan),
+            plan: plans.propose(ticket, plan)?,
         },
     })
 }
@@ -259,13 +259,13 @@ async fn plan_undo(
     store: State<'_, FolderStore>,
     log: State<'_, Arc<ActionLog>>,
 ) -> Result<PlanView, String> {
-    plans.cancel();
+    let ticket = plans.begin();
     let (roots, log) = (store.roots(), Arc::clone(&log));
     let work = move || undo::plan_undo(&log.read()?, &roots);
     let plan = tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|_| "macbar couldn't work out what to undo. Try again.".to_string())??;
-    Ok(plans.propose(plan))
+    plans.propose(ticket, plan)
 }
 
 #[tauri::command]

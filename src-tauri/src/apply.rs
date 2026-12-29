@@ -88,10 +88,10 @@ fn describe(plan: &Plan, changed: usize, failed: usize) -> String {
         "Renamed"
     };
     if let [Step::CreateFolder(path)] = &plan.steps[..] {
-        return format!("Done. Created the folder {}.", file_name(path));
+        return format!("Created the folder {}.", file_name(path));
     }
     if failed == 0 {
-        format!("Done. {verb} {changed} {files}.")
+        format!("{verb} {changed} {files}.")
     } else {
         format!("{verb} {changed} of {total} {files}. The rest weren't changed.")
     }
@@ -288,7 +288,7 @@ mod tests {
     fn moves_files_and_logs_each_step() {
         let f = fixture(&["a.txt", "é 文.txt", "stay.txt"]);
         let outcome = f.apply(&f.plan(true, &["a.txt", "é 文.txt"])).unwrap();
-        assert_eq!(outcome.message, "Done. Moved 2 files.");
+        assert_eq!(outcome.message, "Moved 2 files.");
         assert_eq!(f.read("Done/a.txt"), "a.txt");
         assert_eq!(f.read("Done/é 文.txt"), "é 文.txt");
         assert!(!f.docs.join("a.txt").exists());

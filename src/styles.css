@@ -30,6 +30,7 @@ body {
   font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", sans-serif;
 }
 
+h1,
 h2,
 h3,
 p {
@@ -261,6 +262,76 @@ label {
   display: block;
   color: var(--muted);
   font-size: 12px;
+}
+
+#step {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 10px 6px 16px;
+  border-top: 1px solid var(--border);
+}
+
+#step-title {
+  flex: 1;
+  font-size: 15px;
+}
+
+#step.waiting #step-title {
+  color: var(--accent);
+}
+
+#back-button {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: -8px;
+  padding: 4px 10px 4px 4px;
+  border-color: transparent;
+  background: none;
+}
+
+#back-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* A moving line under the bar while macbar works. */
+#step.busy::before {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 30%;
+  height: 2px;
+  background: var(--accent);
+  content: "";
+  animation: busy 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes busy {
+  to {
+    left: 70%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #step.busy::before {
+    width: 100%;
+    animation: none;
+  }
+}
+
+/* Stays reachable under a long list of results. */
+#filters:not([open]) {
+  position: sticky;
+  bottom: 0;
+  margin-bottom: -14px;
+  padding: 8px 0 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
 }
 
 #nav {
