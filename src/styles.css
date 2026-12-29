@@ -172,8 +172,7 @@ button.icon {
   color: var(--muted);
 }
 
-button.icon:hover:not(:disabled),
-button.icon[aria-expanded="true"] {
+button.icon:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
 }
@@ -261,6 +260,57 @@ label {
 .file-details {
   display: block;
   color: var(--muted);
+  font-size: 12px;
+}
+
+#nav {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+}
+
+#nav button {
+  padding: 4px 10px;
+  border-color: transparent;
+  background: none;
+}
+
+#nav button:hover,
+#nav button[aria-pressed="true"] {
+  background: var(--hover);
+}
+
+#nav button[aria-pressed="true"] {
+  font-weight: 600;
+}
+
+#example-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#example-list button {
+  border-radius: 999px;
+}
+
+#add-first-folder {
+  width: 100%;
+  margin-top: 12px;
+  padding: 9px 12px;
+}
+
+#start-status:not(:empty),
+#folders-status:not(:empty) {
+  margin: 6px 0;
+}
+
+#start-download,
+#folder-list + p {
+  margin-top: 12px;
   font-size: 12px;
 }
 

@@ -3,10 +3,21 @@ const { invoke } = window.__TAURI__.core;
 const bar = document.querySelector("#bar");
 const requestInput = document.querySelector("#request");
 const requestButton = document.querySelector("#request-button");
+const nav = document.querySelector("#nav");
+const foldersButton = document.querySelector("#folders-button");
 const settingsButton = document.querySelector("#settings-button");
 const panel = document.querySelector("#panel");
 const panelContent = document.querySelector("#panel-content");
 const answerView = document.querySelector("#answer");
+const startView = document.querySelector("#start");
+const startStatus = document.querySelector("#start-status");
+const startDownload = document.querySelector("#start-download");
+const firstFolder = document.querySelector("#first-folder");
+const addFirstButton = document.querySelector("#add-first-folder");
+const examples = document.querySelector("#examples");
+const exampleList = document.querySelector("#example-list");
+const foldersView = document.querySelector("#folders");
+const foldersStatus = document.querySelector("#folders-status");
 const settingsView = document.querySelector("#settings");
 const planView = document.querySelector("#plan");
 const planTitle = document.querySelector("#plan-title");
@@ -53,6 +64,14 @@ const quitButton = document.querySelector("#quit");
 // The panel closes by itself after this long without any activity.
 const IDLE_MS = 45_000;
 
+// Clicking one only fills in the bar.
+const EXAMPLES = [
+  "PDFs about taxes",
+  "biggest files",
+  "photos from last month",
+  "move invoices into Billing",
+];
+
 const BYTES_PER_MB = 1024 * 1024;
 const dateFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
@@ -72,13 +91,32 @@ function showView(view) {
   if (view !== planView) dropPlan();
   planView.hidden = view !== planView;
   answerView.hidden = view !== answerView;
+  startView.hidden = view !== startView;
+  foldersView.hidden = view !== foldersView;
   settingsView.hidden = view !== settingsView;
   panel.hidden = view === null;
+  // Nothing should draw attention away from a plan waiting for approval.
+  nav.hidden = view === null || view === planView;
   panel.scrollTop = 0;
-  settingsButton.setAttribute("aria-expanded", String(view === settingsView));
+  foldersButton.setAttribute("aria-pressed", String(view === foldersView));
+  settingsButton.setAttribute("aria-pressed", String(view === settingsView));
+  if (view !== startView) setStatus(startStatus, "");
+  if (view !== foldersView) setStatus(foldersStatus, "");
   if (view !== settingsView) setStatus(settingsStatus, "");
   fitWindow();
   restartIdleTimer();
+}
+
+function showStart() {
+  showView(startView);
+  requestInput.focus();
+}
+
+function useExample(text) {
+  requestInput.value = text;
+  updateButtons();
+  showView(null);
+  requestInput.focus();
 }
 
 let sentHeight = 0;
@@ -87,7 +125,9 @@ let sentHeight = 0;
 function fitWindow() {
   const border = 1;
   const height =
-    bar.offsetHeight + (panel.hidden ? 0 : panelContent.offsetHeight + border);
+    bar.offsetHeight +
+    (panel.hidden ? 0 : panelContent.offsetHeight + border) +
+    nav.offsetHeight;
   if (height === sentHeight) return;
   sentHeight = height;
   invoke("set_window_height", { height }).catch(console.error);
@@ -120,13 +160,15 @@ function updateButtons() {
   filterButton.disabled = !canSearch || !hasFilter;
   clearButton.disabled = searching || !hasFilter;
   requestButton.disabled = searching || requestInput.value.trim() === "";
+  foldersButton.disabled = searching;
+  settingsButton.disabled = searching;
   requestInput.placeholder = placeholder();
   filterSummary.textContent = summarizeFilters();
 }
 
 function placeholder() {
   if (modelState === "downloading") return `Downloading the AI model: ${downloadPercent}%`;
-  if (folderCount === 0) return "Add a folder in settings to start";
+  if (folderCount === 0) return "Add a folder to start";
   return "Describe a file, or what to organize";
 }
 
@@ -397,8 +439,8 @@ function ask() {
   if (/^\s*undo\b/i.test(requestInput.value)) {
     undoLast();
   } else if (folderCount === 0) {
-    showView(settingsView);
-    setStatus(settingsStatus, "Add a folder first. macbar only looks in folders you choose.");
+    showView(startView);
+    addFirstButton.focus();
   } else if (modelState === "ready") {
     search(requestInput.value);
   } else {
@@ -428,6 +470,9 @@ async function withDialog(button, action) {
 function showFolders(folders) {
   folderCount = folders.length;
   noFolders.hidden = folderCount > 0;
+  firstFolder.hidden = folderCount > 0;
+  examples.hidden = folderCount === 0;
+  foldersButton.textContent = folderCount === 0 ? "Folders" : `Folders (${folderCount})`;
   folderList.replaceChildren(
     ...folders.map(({ path, available }) => {
       const item = document.createElement("li");
@@ -455,24 +500,24 @@ function showFolders(folders) {
   updateButtons();
 }
 
-async function addFolder() {
+async function addFolder(statusLine) {
   try {
     // Rust opens the picker, so this page never supplies a path.
     const result = await invoke("add_folder");
     showFolders(result.folders);
-    setStatus(settingsStatus, result.message);
+    setStatus(statusLine, result.message);
   } catch (error) {
-    setStatus(settingsStatus, String(error), true);
+    setStatus(statusLine, String(error), true);
   }
 }
 
 async function removeFolder(path) {
   try {
     showFolders(await invoke("remove_folder", { path }));
-    setStatus(settingsStatus, "Folder removed from the list. Its files are untouched.");
+    setStatus(foldersStatus, "Folder removed from the list. Its files are untouched.");
     addButton.focus();
   } catch (error) {
-    setStatus(settingsStatus, String(error), true);
+    setStatus(foldersStatus, String(error), true);
   }
 }
 
@@ -499,7 +544,7 @@ function showModel({ name, standard, status }) {
   // A new user needs to see the download, and can add a folder meanwhile.
   if (modelState === "downloading" && previousState !== "downloading" && !setupShown) {
     setupShown = true;
-    if (panel.hidden) showView(settingsView);
+    if (panel.hidden) showView(startView);
   }
 
   // A model of your own is changed under Advanced instead.
@@ -525,6 +570,7 @@ function showDownload({ state, received, total }) {
   const active = state === "downloading";
   barProgress.hidden = !active;
   downloadView.hidden = !active && state !== "paused";
+  startDownload.hidden = downloadView.hidden;
   if (!active) samples = [];
   if (downloadView.hidden) return;
 
@@ -543,6 +589,7 @@ function showDownload({ state, received, total }) {
     if (left) parts.push(left);
   }
   downloadDetails.textContent = parts.join(" · ");
+  startDownload.textContent = `AI model ${active ? "download" : "paused"}: ${parts.join(" · ")}`;
 }
 
 function timeLeft(bytesLeft) {
@@ -593,7 +640,24 @@ setupButton.addEventListener("click", () =>
 );
 standardButton.addEventListener("click", () => runModelCommand("set_up_model"));
 modelButton.addEventListener("click", () => withDialog(modelButton, chooseModel));
-addButton.addEventListener("click", () => withDialog(addButton, addFolder));
+addButton.addEventListener("click", () =>
+  withDialog(addButton, () => addFolder(foldersStatus)),
+);
+addFirstButton.addEventListener("click", async () => {
+  await withDialog(addFirstButton, () => addFolder(startStatus));
+  requestInput.focus();
+});
+exampleList.append(
+  ...EXAMPLES.map((text) => {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = text;
+    button.addEventListener("click", () => useExample(text));
+    item.append(button);
+    return item;
+  }),
+);
 approveButton.addEventListener("click", approvePlan);
 undoButton.addEventListener("click", undoLast);
 undoLastButton.addEventListener("click", undoLast);
@@ -602,14 +666,23 @@ cancelButton.addEventListener("click", () => {
   requestInput.focus();
 });
 quitButton.addEventListener("click", () => invoke("quit"));
-settingsButton.addEventListener("click", () =>
-  showView(settingsView.hidden ? settingsView : null),
-);
+// Pressing the one that's open goes back to the start.
+for (const [button, view] of [
+  [foldersButton, foldersView],
+  [settingsButton, settingsView],
+]) {
+  button.addEventListener("click", () => {
+    if (view.hidden) showView(view);
+    else showStart();
+  });
+}
 bar.addEventListener("input", () => {
   updateButtons();
-  // Clearing the bar means you're done with the answer.
-  const showingReply = !answerView.hidden || !planView.hidden;
-  if (requestInput.value === "" && showingReply && !searching) showView(null);
+  // Clearing the bar means you're done with the answer. The start screen gets
+  // out of the way while you type, unless it's asking for a first folder.
+  if (searching) return;
+  if (requestInput.value === "") showView(startView);
+  else if (!startView.hidden && folderCount > 0) showView(null);
 });
 filterForm.addEventListener("input", updateButtons);
 clearButton.addEventListener("click", () => {
@@ -630,13 +703,15 @@ invoke("list_folders")
   .then(({ folders, warning }) => {
     showFolders(folders);
     if (warning) {
-      showView(settingsView);
-      setStatus(settingsStatus, warning, true);
+      showView(foldersView);
+      setStatus(foldersStatus, warning, true);
+    } else if (folders.length === 0) {
+      showView(startView);
     }
   })
   .catch((error) => {
-    showView(settingsView);
-    setStatus(settingsStatus, String(error), true);
+    showView(foldersView);
+    setStatus(foldersStatus, String(error), true);
   });
 
 invoke("hotkey_status")
@@ -662,8 +737,16 @@ for (const type of ["pointermove", "pointerdown", "keydown", "wheel"]) {
 }
 // When the hotkey brings the window back, be ready to type.
 window.addEventListener("focus", () => {
-  if (settingsView.hidden && planView.hidden) requestInput.focus();
+  if (panel.hidden) showStart();
+  else if (!startView.hidden || !answerView.hidden) requestInput.focus();
   restartIdleTimer();
+});
+// Don't cover other programs with examples once you've moved on.
+window.addEventListener("blur", () => {
+  if (!startView.hidden && folderCount > 0 && !dialogOpen) showView(null);
+});
+requestInput.addEventListener("click", () => {
+  if (panel.hidden) showView(startView);
 });
 new ResizeObserver(fitWindow).observe(panelContent);
 

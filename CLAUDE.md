@@ -85,8 +85,12 @@ to `%LOCALAPPDATA%\io.github.user34543265.macbar\models` and saves it as the set
 - A frameless bar docked bottom-right, always on top, and hidden from the taskbar
   and Alt+Tab. `src-tauri/src/corner.rs` decides its size and position; the page
   only reports how tall its content is.
-- It shows only the bar until there is an answer, settings or an approval to show,
-  and closes the panel after 45 seconds without activity.
+- It shows only the bar until it's used. Clicking the bar or pressing the hotkey
+  opens a start screen with examples, and it closes again when you type, press
+  Escape or switch to another program. Other panels close after 45 seconds without
+  activity, except a plan waiting for approval.
+- `Folders` and `Settings` are always at the bottom of the open panel, except while
+  a plan is waiting.
 - Hotkey: Ctrl+Shift+Space. Only one copy of macbar runs at a time.
 
 ## Organizing files

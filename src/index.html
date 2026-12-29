@@ -24,26 +24,26 @@
           <path d="M12.5 12.5 17 17" />
         </svg>
       </button>
-      <button
-        id="settings-button"
-        class="icon"
-        type="button"
-        aria-label="Settings"
-        aria-expanded="false"
-        title="Settings"
-      >
-        <svg viewBox="0 0 20 20" aria-hidden="true">
-          <path d="M3 6h8M15 6h2M3 14h2M9 14h8" />
-          <circle cx="13" cy="6" r="2" />
-          <circle cx="7" cy="14" r="2" />
-        </svg>
-      </button>
     </form>
 
     <progress id="bar-progress" aria-hidden="true" hidden></progress>
 
     <div id="panel" hidden>
       <div id="panel-content">
+        <section id="start" aria-label="Start" hidden>
+          <p id="start-status" role="status"></p>
+          <div id="first-folder" hidden>
+            <h2>Choose a folder to start</h2>
+            <p class="muted">macbar only looks in folders you choose.</p>
+            <button id="add-first-folder" class="primary" type="button">Add folder</button>
+          </div>
+          <div id="examples" hidden>
+            <h2>Try asking for</h2>
+            <ul id="example-list"></ul>
+          </div>
+          <p id="start-download" class="muted" hidden></p>
+        </section>
+
         <section id="answer" aria-label="Answer" hidden>
           <div class="section-head">
             <p id="status" role="status"></p>
@@ -108,15 +108,19 @@
           </div>
         </section>
 
-        <section id="settings" aria-label="Settings" hidden>
-          <p id="settings-status" role="status"></p>
-
+        <section id="folders" aria-label="Folders" hidden>
           <div class="section-head">
             <h2>Folders macbar can use</h2>
             <button id="add-folder" type="button">Add folder</button>
           </div>
+          <p id="folders-status" role="status"></p>
           <p id="no-folders" class="muted" hidden>None yet, so nothing will be searched.</p>
           <ul id="folder-list"></ul>
+          <p class="muted">Folders inside these are included. Removing one from the list never changes its files.</p>
+        </section>
+
+        <section id="settings" aria-label="Settings" hidden>
+          <p id="settings-status" role="status"></p>
 
           <div class="section-head">
             <h2>AI model</h2>
@@ -149,5 +153,10 @@
         </section>
       </div>
     </div>
+
+    <nav id="nav" aria-label="macbar" hidden>
+      <button id="folders-button" type="button" aria-pressed="false">Folders</button>
+      <button id="settings-button" type="button" aria-pressed="false">Settings</button>
+    </nav>
   </body>
 </html>
